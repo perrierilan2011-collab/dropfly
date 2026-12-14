@@ -3,8 +3,8 @@ import { env, isConfigured } from "./env";
 
 /**
  * The Supabase anon key is intentionally public. Access control is enforced by
- * Row Level Security + SECURITY DEFINER RPCs in the database. The Discord
- * client secret and any service_role key must NEVER be shipped to the browser.
+ * Row Level Security + SECURITY DEFINER RPCs in the database. A service_role
+ * key must NEVER be shipped to the browser.
  */
 export const supabase: SupabaseClient | null = isConfigured
   ? createClient(env.supabaseUrl, env.supabaseAnonKey, {
@@ -63,11 +63,10 @@ export async function getFreshAccessToken(): Promise<string | null> {
   }
 }
 
-export function discordIdentity(user: User): {
+export function userIdentity(user: User): {
   username: string;
   displayName: string;
   avatarUrl: string | null;
-  discordId: string | null;
 } {
   const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const pick = (...keys: string[]): string => {
@@ -78,18 +77,18 @@ export function discordIdentity(user: User): {
     return "";
   };
 
+  const emailLocal = user.email?.split("@")[0]?.trim() ?? "";
   const username =
-    pick("user_name", "preferred_username", "full_name", "name") ||
-    user.email?.split("@")[0] ||
+    pick("username", "user_name", "preferred_username") ||
+    emailLocal ||
     "droply-user";
-  const displayName = pick("full_name", "name") || username;
+  const displayName =
+    pick("display_name", "full_name", "name") || username || "DROPly user";
   const avatarUrl = pick("avatar_url", "picture") || null;
-  const discordId = pick("provider_id", "sub") || null;
 
   return {
     username: username.slice(0, 64),
     displayName: displayName.slice(0, 80),
     avatarUrl: avatarUrl ? avatarUrl.slice(0, 2048) : null,
-    discordId: discordId ? discordId.slice(0, 128) : null,
   };
 }

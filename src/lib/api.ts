@@ -1,5 +1,5 @@
 import type { PostgrestError, User } from "@supabase/supabase-js";
-import { discordIdentity, getSupabase } from "./supabase";
+import { getSupabase, userIdentity } from "./supabase";
 import { cleanRelativePath, safeFileName } from "./utils";
 import type {
   CreateShareFileInput,
@@ -83,12 +83,12 @@ export async function fetchProfile(userId: string): Promise<ProfileRow | null> {
 }
 
 /**
- * Load the user's profile, self-healing from Discord metadata if the signup
- * trigger has not created it yet, and synchronize avatar/username with Discord.
+ * Load the user's profile, self-healing from account metadata if the signup
+ * trigger has not created it yet.
  */
 export async function ensureProfile(user: User): Promise<ProfileRow> {
   const supabase = getSupabase();
-  const identity = discordIdentity(user);
+  const identity = userIdentity(user);
   let profile = await fetchProfile(user.id);
 
   if (!profile) {
@@ -96,7 +96,6 @@ export async function ensureProfile(user: User): Promise<ProfileRow> {
       .from("profiles")
       .insert({
         id: user.id,
-        discord_id: identity.discordId,
         username: identity.username,
         display_name: identity.displayName,
         avatar_url: identity.avatarUrl,
@@ -116,12 +115,6 @@ export async function ensureProfile(user: User): Promise<ProfileRow> {
   const updates: Record<string, unknown> = {};
   if (identity.avatarUrl && identity.avatarUrl !== profile.avatar_url) {
     updates.avatar_url = identity.avatarUrl;
-  }
-  if (identity.username && identity.username !== profile.username) {
-    updates.username = identity.username;
-  }
-  if (!profile.discord_id && identity.discordId) {
-    updates.discord_id = identity.discordId;
   }
   if (!profile.display_name && identity.displayName) {
     updates.display_name = identity.displayName;

@@ -62,9 +62,50 @@ const state = {
   password: "droply-test-password",
   authValid: true,
   batchMode: false,
+  requireEmailConfirmation: true,
+  signups: [],
   downloads: [],
   shareSeenCalls: 0,
 };
+
+const TEST_EMAIL = "tester@example.com";
+const TEST_PASSWORD = "droply-test-password";
+
+function makeUser(email, metadata = {}) {
+  return {
+    id: USER_ID,
+    aud: "authenticated",
+    role: "authenticated",
+    email,
+    email_confirmed_at: "2026-01-01T00:00:00.000Z",
+    app_metadata: { provider: "email", providers: ["email"] },
+    user_metadata: metadata,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function makeSession(email, metadata = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: USER_ID,
+      aud: "authenticated",
+      role: "authenticated",
+      exp: now + 3600,
+      email,
+    }),
+  ).toString("base64url");
+  return {
+    access_token: `${header}.${payload}.mock-signature`,
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: now + 3600,
+    refresh_token: "mock-refresh-token",
+    user: makeUser(email, metadata),
+  };
+}
 
 function activeShareId() {
   return state.batchMode ? BATCH_SHARE_ID : SHARE_ID;
@@ -129,7 +170,6 @@ function publicShare(password) {
 
 const profile = {
   id: USER_ID,
-  discord_id: "999999999999999999",
   username: "integration-tester",
   display_name: "Integration Tester",
   avatar_url: null,
@@ -204,20 +244,71 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.password === "string") state.password = body.password;
       if (typeof body.authValid === "boolean") state.authValid = body.authValid;
       if (typeof body.batchMode === "boolean") state.batchMode = body.batchMode;
+      if (typeof body.requireEmailConfirmation === "boolean") {
+        state.requireEmailConfirmation = body.requireEmailConfirmation;
+      }
       if (body.resetDownloads) state.downloads = [];
+      if (body.resetSignups) state.signups = [];
       sendJson(res, 200, state);
       return;
     }
   }
 
-  if (url.pathname === "/auth/v1/authorize") {
-    const provider = url.searchParams.get("provider") ?? "";
-    const redirectTo = url.searchParams.get("redirect_to") ?? "";
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(
-      `<!doctype html><html><body><h1>Mock Discord authorization</h1>` +
-        `<p id="provider">${provider}</p><p id="redirect">${redirectTo}</p></body></html>`,
-    );
+  if (url.pathname === "/auth/v1/token" && req.method === "POST") {
+    const grantType = url.searchParams.get("grant_type");
+    const body = (await readBody(req)) ?? {};
+    if (grantType === "password") {
+      if (body.email !== TEST_EMAIL || body.password !== TEST_PASSWORD) {
+        sendJson(res, 400, {
+          code: 400,
+          error_code: "invalid_credentials",
+          msg: "Invalid login credentials",
+        });
+        return;
+      }
+      sendJson(
+        res,
+        200,
+        makeSession(TEST_EMAIL, {
+          username: "integration-tester",
+          full_name: "Integration Tester",
+          display_name: "Integration Tester",
+        }),
+      );
+      return;
+    }
+    if (grantType === "refresh_token") {
+      sendJson(res, 200, makeSession(TEST_EMAIL));
+      return;
+    }
+    sendJson(res, 400, { message: "Unsupported grant type" });
+    return;
+  }
+
+  if (url.pathname === "/auth/v1/signup" && req.method === "POST") {
+    const body = (await readBody(req)) ?? {};
+    const email = typeof body.email === "string" ? body.email : "";
+    const metadata = body.data && typeof body.data === "object" ? body.data : {};
+    state.signups.push({ email, metadata });
+    if (state.requireEmailConfirmation) {
+      sendJson(res, 200, makeUser(email, metadata));
+    } else {
+      sendJson(res, 200, makeSession(email, metadata));
+    }
+    return;
+  }
+
+  if (
+    (url.pathname === "/auth/v1/recover" || url.pathname === "/auth/v1/resend") &&
+    req.method === "POST"
+  ) {
+    sendJson(res, 200, {});
+    return;
+  }
+
+  if (url.pathname === "/auth/v1/logout") {
+    res.writeHead(204);
+    res.end();
     return;
   }
 
@@ -226,11 +317,11 @@ const server = http.createServer(async (req, res) => {
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     if (state.authValid && token.length > 0) {
       sendJson(res, 200, {
-        id: USER_ID,
-        aud: "authenticated",
-        role: "authenticated",
-        email: "tester@example.com",
-        user_metadata: {},
+        ...makeUser(TEST_EMAIL, {
+          username: "integration-tester",
+          full_name: "Integration Tester",
+          display_name: "Integration Tester",
+        }),
       });
       return;
     }

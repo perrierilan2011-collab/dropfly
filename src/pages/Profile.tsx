@@ -9,6 +9,7 @@ import {
   EyeOff,
   FolderOpen,
   HardDrive,
+  Mail,
   Pencil,
   Plus,
   Radio,
@@ -21,7 +22,6 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/Input";
-import { DiscordIcon } from "@/components/ui/icons";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAuth } from "@/context/AuthContext";
 import { useHost } from "@/context/HostContext";
@@ -114,7 +114,7 @@ export default function Profile() {
       <PageHeader
         eyebrow="Profile"
         title="Your account"
-        description="Your Discord identity powers your dashboard and how senders are shown on public links."
+        description="Your account profile controls how you appear on the dashboard and public share links."
         actions={
           <Link to="/app/settings" className={buttonClasses({ variant: "secondary", size: "md" })}>
             <Settings className="h-4 w-4" />
@@ -147,8 +147,8 @@ export default function Profile() {
                       {displayName}
                     </h1>
                     <Badge variant="violet">
-                      <DiscordIcon className="h-3 w-3" />
-                      Discord
+                      <Mail className="h-3 w-3" />
+                      Email
                     </Badge>
                   </div>
                   <p className="mt-1 truncate text-sm text-muted">
@@ -213,7 +213,7 @@ export default function Profile() {
                           </p>
                           <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
                             {showOnShare
-                              ? "Recipients see your display name and Discord avatar next to “Shared by”."
+                              ? "Recipients see your display name next to “Shared by”."
                               : "Recipients see “Private sender” instead. Your avatar is hidden too."}
                           </p>
                         </div>
@@ -262,8 +262,8 @@ export default function Profile() {
                   </div>
 
                   <p className="text-[11px] leading-relaxed text-muted/70">
-                    Your Discord username and avatar are synced automatically at sign-in. DROPly does
-                    not have access to your Discord password, servers or DMs.
+                    Your email address is never shown on public share pages. You can change your
+                    display name at any time; your sign-in email stays private.
                   </p>
                 </form>
               )}
@@ -356,7 +356,7 @@ export default function Profile() {
             <SectionTitle title="What DROPly stores" description="Account data, never file bytes." />
             <ul className="mt-4 space-y-2.5 text-[11px] leading-relaxed text-muted">
               {[
-                "Discord identity: username, display name, avatar URL and Discord ID.",
+                "Account data: email address, username and display name.",
                 "Share metadata: name, custom slug, file names, sizes and relative paths.",
                 "Optional bcrypt password hashes and expiry dates.",
                 "Download counts and timestamps.",

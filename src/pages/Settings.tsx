@@ -399,7 +399,7 @@ export default function Settings() {
           <section className="rounded-2xl border border-ink-600/80 bg-ink-850/70 p-5 sm:p-6">
             <SectionTitle
               title="Account & sessions"
-              description={user?.email ? `Signed in as ${user.email}` : "Signed in with Discord"}
+              description={user?.email ? `Signed in as ${user.email}` : "Signed in with email"}
               actions={<HardDrive className="h-4 w-4 text-muted" />}
             />
             <div className="mt-4 space-y-2">

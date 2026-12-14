@@ -1,44 +1,165 @@
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Check,
   HardDrive,
   KeyRound,
-  Loader2,
   Lock,
+  Mail,
   ShieldCheck,
   Sparkles,
+  UserRound,
   WifiOff,
 } from "lucide-react";
 import { Logo, LogoMark } from "@/components/ui/Logo";
-import { DiscordIcon } from "@/components/ui/icons";
-import { buttonClasses } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Field, Input, PasswordInput } from "@/components/ui/Input";
 import { useAuth } from "@/context/AuthContext";
+import { authErrorMessage } from "@/lib/auth-errors";
+
+type Mode = "signin" | "signup" | "reset";
+type Feedback = { kind: "confirm" | "reset"; email: string } | null;
 
 export default function Login() {
-  const { signInWithDiscord } = useAuth();
+  const { signIn, signUp, requestPasswordReset, resendConfirmation } = useAuth();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+
+  const [mode, setMode] = useState<Mode>("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
 
   const rawNext = params.get("next") ?? "";
-  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/app";
-  const oauthError = params.get("error_description") ?? params.get("error");
+  const next =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/app";
+  const callbackError =
+    params.get("error_description") ??
+    params.get("error") ??
+    params.get("error_code");
 
-  const handleDiscord = async () => {
-    setLoading(true);
+  function switchMode(nextMode: Mode) {
+    setMode(nextMode);
     setError(null);
-    try {
-      await signInWithDiscord(next);
-      // Redirect happens on OAuth consent; keep the spinner until the browser leaves.
-    } catch (cause) {
-      setLoading(false);
-      setError(
-        cause instanceof Error ? cause.message : "Could not start Discord sign-in.",
-      );
+    setFeedback(null);
+    setResendMessage(null);
+    setPassword("");
+    setConfirmPassword("");
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setResendMessage(null);
+
+    if (!email.trim()) {
+      setError("Enter your email address.");
+      return;
     }
-  };
+
+    if (mode === "reset") {
+      setLoading(true);
+      try {
+        await requestPasswordReset(email);
+        setFeedback({ kind: "reset", email: email.trim() });
+      } catch (cause) {
+        setError(authErrorMessage(cause, "Could not send the recovery email."));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (!password) {
+      setError("Enter your password.");
+      return;
+    }
+
+    if (mode === "signup") {
+      if (password.length < 8) {
+        setError("Use at least 8 characters for your password.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("The two passwords do not match.");
+        return;
+      }
+    }
+
+    setLoading(true);
+    try {
+      if (mode === "signin") {
+        await signIn(email, password);
+        navigate(next, { replace: true });
+      } else {
+        const result = await signUp({
+          email,
+          password,
+          displayName,
+          nextPath: next,
+        });
+        if (result.needsEmailConfirmation) {
+          setFeedback({ kind: "confirm", email: email.trim() });
+        } else {
+          navigate(next, { replace: true });
+        }
+      }
+    } catch (cause) {
+      setError(
+        authErrorMessage(
+          cause,
+          mode === "signin"
+            ? "Could not sign in. Please try again."
+            : "Could not create your account. Please try again.",
+        ),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleResend() {
+    if (!feedback) return;
+    setResending(true);
+    setResendMessage(null);
+    try {
+      await resendConfirmation(feedback.email);
+      setResendMessage("Email sent again. Check your inbox and spam folder.");
+    } catch (cause) {
+      setResendMessage(authErrorMessage(cause, "Could not resend the email."));
+    } finally {
+      setResending(false);
+    }
+  }
+
+  const heading =
+    feedback?.kind === "confirm"
+      ? "Check your inbox"
+      : feedback?.kind === "reset"
+        ? "Check your inbox"
+        : mode === "signup"
+          ? "Create your account"
+          : mode === "reset"
+            ? "Reset your password"
+            : "Sign in to DROPly";
+
+  const subheading =
+    feedback?.kind === "confirm"
+      ? "One more step to start sharing."
+      : feedback?.kind === "reset"
+        ? "We sent you a recovery link."
+        : mode === "signup"
+          ? "Email and password. No third-party account required."
+          : mode === "reset"
+            ? "Enter your email and we will send a secure recovery link."
+            : "Use your email and password to manage your shares.";
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">
@@ -108,7 +229,7 @@ export default function Login() {
 
           <div className="mt-10 flex items-center gap-2 text-[11px] text-muted/70">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Discord OAuth2 secured by Supabase Auth — no extra password.
+            Email and password secured by Supabase Auth.
           </div>
         </div>
 
@@ -117,61 +238,218 @@ export default function Login() {
             <div className="border-b border-ink-600/70 p-6 sm:p-8">
               <LogoMark className="h-11 w-11" />
               <h2 className="mt-5 font-display text-2xl font-semibold tracking-tight text-white">
-                Sign in to DROPly
+                {heading}
               </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                Continue with Discord to manage your shares. It takes one click.
-              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-muted">{subheading}</p>
             </div>
 
             <div className="p-6 sm:p-8">
-              {(oauthError || error) && (
+              {(callbackError || error) && (
                 <div
                   className="mb-4 rounded-xl border border-danger/25 bg-danger/[0.06] p-3 text-xs leading-relaxed text-danger"
                   role="alert"
                 >
-                  <p>
-                    {oauthError
-                      ? `Discord sign-in failed: ${oauthError}`
-                      : error}
-                  </p>
-                  <p className="mt-2 border-t border-danger/15 pt-2 text-[11px] leading-relaxed text-danger/80">
-                    Check that Discord is enabled in Supabase Authentication → Providers,
-                    the Discord OAuth2 redirect is{" "}
-                    <span className="font-mono">
-                      https://&lt;project-ref&gt;.supabase.co/auth/v1/callback
-                    </span>
-                    , and{" "}
-                    <span className="font-mono">
-                      {window.location.origin}/auth/callback
-                    </span>{" "}
-                    is allow-listed in Supabase URL Configuration.
-                  </p>
+                  {callbackError
+                    ? `Sign-in link failed: ${callbackError.replace(/\+/g, " ")}`
+                    : error}
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => void handleDiscord()}
-                disabled={loading}
-                className="flex h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-[#5865F2] px-5 text-[15px] font-medium text-white transition-all duration-200 hover:bg-[#4752c4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-850 disabled:cursor-wait disabled:opacity-70"
-              >
-                {loading ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : (
-                  <DiscordIcon className="h-5 w-5" />
-                )}
-                {loading ? "Opening Discord…" : "Continue with Discord"}
-              </button>
+              {feedback ? (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-3 rounded-xl border border-violet-500/20 bg-violet-500/[0.06] p-4">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violet-500/25 bg-violet-500/10 text-violet-200">
+                      <Mail className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white">
+                        {feedback.kind === "confirm" ? "Confirm your email" : "Recovery link sent"}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted">
+                        {feedback.kind === "confirm"
+                          ? "We sent a verification link to "
+                          : "If an account exists for "}
+                        <span className="font-medium text-white">{feedback.email}</span>
+                        {feedback.kind === "confirm"
+                          ? ". Open it to activate your account and sign in."
+                          : ", a password reset link is on its way. It expires shortly."}
+                      </p>
+                    </div>
+                  </div>
+
+                  {resendMessage && (
+                    <p className="text-xs leading-relaxed text-muted" role="status">
+                      {resendMessage}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    {feedback.kind === "confirm" && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        loading={resending}
+                        onClick={() => void handleResend()}
+                      >
+                        Resend verification email
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="md"
+                      onClick={() => switchMode("signin")}
+                    >
+                      Back to sign in
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {mode !== "reset" && (
+                    <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-ink-600 bg-ink-950/60 p-1">
+                      {(
+                        [
+                          { id: "signin", label: "Sign in" },
+                          { id: "signup", label: "Create account" },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => switchMode(tab.id)}
+                          aria-pressed={mode === tab.id}
+                          className={`h-9 rounded-lg text-[13px] font-medium transition-colors ${
+                            mode === tab.id
+                              ? "bg-violet-500/15 text-white"
+                              : "text-muted hover:text-white"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
+                    {mode === "signup" && (
+                      <Field
+                        label="Display name"
+                        htmlFor="display-name"
+                        hint="Optional. Shown on your dashboard and public links."
+                      >
+                        <Input
+                          id="display-name"
+                          autoComplete="name"
+                          value={displayName}
+                          onChange={(event) => setDisplayName(event.target.value)}
+                          maxLength={80}
+                          placeholder="Your name"
+                        />
+                      </Field>
+                    )}
+
+                    <Field label="Email" htmlFor="email">
+                      <Input
+                        id="email"
+                        type="email"
+                        autoComplete="email"
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        placeholder="you@example.com"
+                        required
+                      />
+                    </Field>
+
+                    {mode !== "reset" && (
+                      <Field
+                        label="Password"
+                        htmlFor="password"
+                        hint={mode === "signup" ? "At least 8 characters." : undefined}
+                      >
+                        <PasswordInput
+                          id="password"
+                          autoComplete={
+                            mode === "signup" ? "new-password" : "current-password"
+                          }
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          placeholder="Your password"
+                          required
+                        />
+                      </Field>
+                    )}
+
+                    {mode === "signup" && (
+                      <Field label="Confirm password" htmlFor="confirm-password">
+                        <PasswordInput
+                          id="confirm-password"
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={(event) => setConfirmPassword(event.target.value)}
+                          placeholder="Repeat your password"
+                          required
+                        />
+                      </Field>
+                    )}
+
+                    {mode === "signin" && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => switchMode("reset")}
+                          className="text-[12px] text-muted transition-colors hover:text-violet-200"
+                        >
+                          Forgot password?
+                        </button>
+                      </div>
+                    )}
+
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="lg"
+                      loading={loading}
+                      className="w-full"
+                    >
+                      {mode === "signin"
+                        ? "Sign in"
+                        : mode === "signup"
+                          ? "Create account"
+                          : "Send recovery link"}
+                    </Button>
+                  </form>
+
+                  {mode === "reset" && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode("signin")}
+                      className="mt-4 inline-flex items-center gap-1.5 text-[12px] text-muted transition-colors hover:text-white"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      Back to sign in
+                    </button>
+                  )}
+                </>
+              )}
 
               <div className="mt-5 space-y-2.5 text-[11px] leading-relaxed text-muted">
                 <p className="flex items-start gap-2">
                   <Check className="mt-0.5 h-3 w-3 shrink-0 text-success" />
-                  We only read your Discord username, avatar and email to create your profile.
+                  {mode === "signup"
+                    ? "Your email is only used for sign-in and account recovery."
+                    : "Your password is hashed by Supabase Auth and never stored by DROPly."}
                 </p>
                 <p className="flex items-start gap-2">
-                  <Lock className="mt-0.5 h-3 w-3 shrink-0 text-success" />
-                  Your Discord password is never shared with DROPly.
+                  {mode === "signup" ? (
+                    <UserRound className="mt-0.5 h-3 w-3 shrink-0 text-success" />
+                  ) : (
+                    <Lock className="mt-0.5 h-3 w-3 shrink-0 text-success" />
+                  )}
+                  {mode === "signup"
+                    ? "You choose the display name recipients may see."
+                    : "Recipients never need an account to download."}
                 </p>
               </div>
 

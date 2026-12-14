@@ -16,7 +16,7 @@ A share link keeps working across host disconnects: the public page honestly rep
 - **Resumable transfers** — in-session auto-resume from the last written byte after a host disconnect, network drop or signaling restart. Host files are re-verified before re-registering.
 - **Streams to disk** — recipients on Chromium browsers stream directly to a folder you pick (File System Access API); other browsers fall back to in-memory Blob downloads.
 - **Never whole-file in memory on the sender** — the host streams chunks from `Blob.slice()` (file handles or local blobs) with `bufferedAmount` backpressure.
-- **Discord OAuth2** via Supabase Auth (PKCE). Recipients never need an account.
+- **Email & password accounts** via Supabase Auth (PKCE for confirmation and recovery links). Recipients never need an account.
 - **Share controls** — custom slug, optional password (bcrypt-hashed server-side), expiry, pause/resume, rename, add/remove files, re-link files, delete.
 - **Download counts** — per-share counters plus a recent-downloads feed on the dashboard.
 - **Local persistence** — file handles/blobs are stored per share in IndexedDB so shares can go back online after a reload or browser restart (permission re-grant may be required).
@@ -28,8 +28,9 @@ A share link keeps working across host disconnects: the public page honestly rep
 | Route | Purpose |
 | --- | --- |
 | `/` | Landing page |
-| `/login` | Discord sign-in |
-| `/auth/callback` | Supabase PKCE code exchange |
+| `/login` | Sign in, create account, reset password |
+| `/auth/callback` | Supabase confirmation / recovery code exchange |
+| `/reset-password` | Choose a new password after a recovery link |
 | `/auth/error` | Sign-in error page |
 | `/d/:slug` | Public download page (presence, password gate, download progress) |
 | `/expired` | Expired-share page |
@@ -64,13 +65,13 @@ Sender browser (host)                         Recipient browser
                                   ▼
    ┌─────────────────────────────────────────────────────────────────┐
    │                     Supabase (free tier)                        │
-   │   Auth (Discord OAuth) · Postgres: profiles, shares,            │
+   │   Auth (email/password) · Postgres: profiles, shares,            │
    │   share_secrets (bcrypt), share_files, downloads                 │
    │   NO file contents, NO storage bucket                            │
    └─────────────────────────────────────────────────────────────────┘
 ```
 
-1. The host signs in with Discord and creates a share. Metadata (share name, slug, file names/sizes/MIME types) is written to Supabase; files stay in the host's browser/disk.
+1. The host creates an account / signs in with email and password and creates a share. Metadata (share name, slug, file names/sizes/MIME types) is written to Supabase; files stay in the host's browser/disk.
 2. The host browser verifies each local file is readable, connects to the signaling server, authenticates with its Supabase access token and registers the share. The server confirms ownership through user-scoped REST (RLS) and only then broadcasts `online: true` to watchers.
 3. A recipient opens `/d/:slug`. The public metadata comes from a Supabase RPC (`get_share_public`); the page subscribes to presence for that share. It only shows online after a server presence snapshot says so.
 4. When the recipient clicks download, the signaling server validates the request (share active, not expired, file list, password via `verify_share_password` with rate limiting), picks a connected host socket and relays SDP/ICE between the two peers.
@@ -89,19 +90,19 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quick start
 
-Prerequisites: Node.js 20+ (tested on Node 24), npm, a free Supabase project, a Discord application, and a Chromium-based browser for development.
+Prerequisites: Node.js 20+ (tested on Node 24), npm, a free Supabase project, and a Chromium-based browser for development.
 
 ```bash
 npm install
 cp .env.example .env
 cp server/.env.example server/.env
-# fill in Supabase URL + anon key in both files, and your Discord app in Supabase
+# fill in Supabase URL + anon key in both files
 npm run dev
 ```
 
 `npm run dev` starts Vite on `http://localhost:5173` and the signaling server on `ws://localhost:8787`.
 
-The full walkthrough (Supabase project, database migration, Discord OAuth, env files, first share) is in **[docs/SETUP.md](docs/SETUP.md)**.
+The full walkthrough (Supabase project, database migration, email auth settings, env files, first share) is in **[docs/SETUP.md](docs/SETUP.md)**.
 
 ## Scripts
 
@@ -131,7 +132,7 @@ The full walkthrough (Supabase project, database migration, Discord OAuth, env f
 | `VITE_TURN_CREDENTIAL` | No | TURN credential |
 | `VITE_PUBLIC_APP_URL` | No | Public base URL used in copyable links (defaults to `window.location.origin`) |
 
-Never put the Discord client secret or a Supabase `service_role` key in any frontend env file. No `service_role` key is needed anywhere in DROPly — the frontend and signaling server both use the public anon key under RLS, and privileged operations are `SECURITY DEFINER` RPCs with explicit checks.
+Never put a Supabase `service_role` key in any frontend env file. No `service_role` key is needed anywhere in DROPly — the frontend and signaling server both use the public anon key under RLS, and privileged operations are `SECURITY DEFINER` RPCs with explicit checks.
 
 ### Signaling server (`server/.env`)
 
@@ -170,10 +171,11 @@ Covered scenarios (all run against real WebRTC DataChannels in Chrome):
 4. **500-file batching** — a 520-file share transfers across two sequential WebRTC sessions with all hashes verified.
 5. **Real public page** — `/d/integration-test` renders, reports "Host online", clicks the real Download button and writes all 4 files through a fake File System Access directory, verified by SHA-256.
 6. **Authenticated pages** — with a seeded Supabase session, the real app renders `/app`, `/app/shares`, `/app/shares/:id`, `/app/settings`, `/app/profile` and `/app/shares/new` alongside the live `HostEngine` with no page exceptions or console errors.
-7. **Discord sign-in start** — clicking the real login button redirects to the Supabase OAuth endpoint with `provider=discord`, an exact `/auth/callback` redirect URL, and a PKCE code challenge.
-8. **OAuth fallback** — a `?code=` result landing on the Site URL root is forwarded to `/auth/callback` with the code preserved.
+7. **Email sign-in** — the real login form rejects a wrong password with a friendly message, then signs in with valid credentials, creates a session and follows the `next` path.
+8. **Account creation** — the signup form sends the display name and email-local username to Supabase Auth, shows the "check your inbox" state when confirmation is required, and signs the user straight in when confirmation is disabled.
+9. **Auth fallback** — a `?code=` result landing on the Site URL root is forwarded to `/auth/callback` with the code preserved.
 
-**What is not covered by automated tests:** live Discord OAuth, a real Supabase Postgres instance (the SQL migration and RPC/RLS behavior are exercised only by the mock), deployed signaling on Render, and NAT traversal through real TURN. Those require your own credentials/hosting and are listed in the manual verification checklist in [docs/SETUP.md](docs/SETUP.md).
+**What is not covered by automated tests:** live Supabase Auth email delivery, a real Supabase Postgres instance (the SQL migration and RPC/RLS behavior are exercised only by the mock), deployed signaling on Render, and NAT traversal through real TURN. Those require your own credentials/hosting and are listed in the manual verification checklist in [docs/SETUP.md](docs/SETUP.md).
 
 ## Limits and browser support
 
@@ -194,12 +196,12 @@ DROPly intentionally imposes **no arbitrary file-size cap**. Real limits come fr
 - Share passwords are bcrypt-hashed (`pgcrypto`) in a separate `share_secrets` table with RLS and no client access; verification happens only inside `SECURITY DEFINER` RPCs, rate-limited by the signaling server and in SQL.
 - Public metadata (including file lists) is exposed only through `get_share_public`, which enforces expiry, pause and password locks.
 - Rate limits on the signaling server: WebSocket connections per IP, messages per 10 s, transfers per minute, auth failures, password attempts, transfer start timeout, and message size caps.
-- The frontend and signaling server only ever use the Supabase anon key. No `service_role` key or Discord client secret belongs in DROPly code or env files.
+- The frontend and signaling server only ever use the Supabase anon key. No `service_role` key belongs in DROPly code or env files. Passwords are hashed by Supabase Auth and never touch DROPly servers.
 
 ## Documentation
 
 - [Setup guide](docs/SETUP.md) — from zero to a working local DROPly
-- [Discord OAuth](docs/DISCORD_OAUTH.md) — Discord app, Supabase provider, redirect URLs
+- [Email auth](docs/AUTH.md) — Supabase email/password settings, confirmation emails, redirect URLs, password recovery
 - [Supabase](docs/SUPABASE.md) — schema, RPCs, RLS, migration
 - [Deployment](docs/DEPLOYMENT.md) — Netlify + Render free-tier, TURN, custom domains
 - [Architecture](docs/ARCHITECTURE.md) — components, protocol, presence, resume logic
@@ -215,9 +217,9 @@ dropfly/
 │  └─ pages/               Landing, Login, Dashboard, PublicShare, ...
 ├─ shared/protocol.ts      signaling protocol shared with server
 ├─ server/                 signaling server (Express + ws)
-├─ supabase/migrations/    single init migration (schema, RLS, RPCs)
+├─ supabase/migrations/    schema, RLS, RPCs (init + email auth update)
 ├─ tests/integration/      CDP-driven real browser test harness
-├─ docs/                   setup, OAuth, Supabase, deployment, architecture
+├─ docs/                   setup, auth, Supabase, deployment, architecture
 ├─ netlify.toml            static SPA deployment config
 └─ render.yaml             signaling server blueprint (Render free tier)
 ```

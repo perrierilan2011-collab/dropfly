@@ -23,6 +23,7 @@ import Landing from "@/pages/Landing";
 import Login from "@/pages/Login";
 import AuthCallback from "@/pages/AuthCallback";
 import AuthError from "@/pages/AuthError";
+import ResetPassword from "@/pages/ResetPassword";
 import PublicShare from "@/pages/PublicShare";
 import ExpiredShare from "@/pages/ExpiredShare";
 import NotFound from "@/pages/NotFound";
@@ -53,11 +54,11 @@ function ScrollToTop() {
 
 /**
  * Supabase can fall back to the Site URL root when the requested redirect is
- * rejected or dropped. If an OAuth `code`/`error` lands on `/` or `/login`,
- * forward it to the callback route so sign-in still completes instead of
- * silently returning to the landing page.
+ * rejected or dropped. If an email confirmation or recovery `code`/`error`
+ * lands on `/` or `/login`, forward it to the callback route so verification
+ * still completes instead of silently returning to the landing page.
  */
-function OAuthFallbackRedirect() {
+function AuthResultRedirect() {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -65,11 +66,12 @@ function OAuthFallbackRedirect() {
     if (location.pathname === "/auth/callback") return;
     if (location.pathname !== "/" && location.pathname !== "/login") return;
     const params = new URLSearchParams(location.search);
-    const isOAuthResult =
+    const isAuthResult =
       params.has("code") ||
       params.has("error") ||
+      params.has("error_code") ||
       params.has("error_description");
-    if (!isOAuthResult) return;
+    if (!isAuthResult) return;
     navigate(`/auth/callback${location.search}${location.hash}`, { replace: true });
   }, [location.pathname, location.search, location.hash, navigate]);
 
@@ -87,7 +89,7 @@ export function App() {
             <ToastProvider>
               <AuthProvider>
                 <ScrollToTop />
-                <OAuthFallbackRedirect />
+                <AuthResultRedirect />
                 <Routes>
                   <Route path="/" element={<Landing />} />
                   <Route
@@ -100,6 +102,7 @@ export function App() {
                   />
                   <Route path="/auth/callback" element={<AuthCallback />} />
                   <Route path="/auth/error" element={<AuthError />} />
+                  <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/d/:slug" element={<PublicShare />} />
                   <Route path="/expired" element={<ExpiredShare />} />
                   <Route path="/login/error" element={<Navigate to="/auth/error" replace />} />

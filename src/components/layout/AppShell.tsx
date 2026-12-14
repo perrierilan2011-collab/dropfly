@@ -190,7 +190,7 @@ export function AppShell() {
               {displayName}
             </Link>
             <p className="truncate text-[11px] text-muted">
-              {profile?.username ? `@${profile.username}` : "Discord account"}
+              {profile?.username ? `@${profile.username}` : user?.email ?? "Account"}
             </p>
           </div>
           <button

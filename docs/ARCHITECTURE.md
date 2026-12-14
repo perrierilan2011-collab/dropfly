@@ -95,7 +95,7 @@ File bytes exist only in the two peer browsers and in transit over an encrypted 
 ### What the server never does
 
 - It does not receive, inspect, buffer, or forward file bytes. WebSocket payloads are capped at 64 KiB and carry JSON control messages only.
-- It does not use the Supabase `service_role` key or any Discord secret.
+- It does not use the Supabase `service_role` key.
 - It does not store presence on disk or share it across instances (single process by design).
 
 ## 3. Frontend host runtime (`src/lib/host-engine.ts`, `src/context/HostContext.tsx`)
@@ -156,7 +156,7 @@ Both sides preserve progress across failures:
 ## 5. Frontend structure
 
 - **`src/App.tsx`** — providers (`QueryClient`, `Toast`, `Auth`), routes, setup gate when env is missing.
-- **`src/context/AuthContext.tsx`** — Supabase session lifecycle (PKCE, `detectSessionInUrl: false`), Discord sign-in with safe `next` path, profile fetch/ensure/update, local and global sign-out.
+- **`src/context/AuthContext.tsx`** — Supabase session lifecycle (PKCE, `detectSessionInUrl: false`), email/password sign-up and sign-in, password recovery, confirmation resend, profile fetch/ensure/update, local and global sign-out.
 - **`src/context/HostContext.tsx`** — creates/destroys `HostEngine` for the signed-in user and exposes snapshot + actions.
 - **`src/lib/api.ts`** — thin typed wrappers around Supabase queries and RPCs (`createShare`, `updateShare`, `setSharePassword`, `addShareFiles`, `deleteShareFile`, `deleteShare`, `getPublicShare`, `recordDownload`, `touchShareSeen`, etc.) plus profile helpers.
 - **`src/lib/signaling.ts`** — reconnecting WebSocket client with auth, message dispatch, watches, heartbeat/watchdog, backoff, manual `reconnect()`.
@@ -186,7 +186,7 @@ Detailed in [SUPABASE.md](SUPABASE.md). Key points relevant to architecture:
 - `receiver.html` / `receiver.ts` — page harness instantiating the real `ReceiverTransfer` with a fake in-memory File System Access directory that records writes by position (so resume offsets and committed files can be verified).
 - `run.mjs` — launches mock Supabase, the real signaling server, Vite, and headless Chrome; drives pages over CDP; runs the scenarios listed in the README and compares hashes/sizes/download records.
 
-The harness exercises the real browser WebRTC stack, real signaling server code and real transfer engines. It does not replace testing against your live Supabase project and Discord OAuth, which require your own credentials (see the manual checklist in [SETUP.md](SETUP.md#8-verify-the-important-behaviors-manually)).
+The harness exercises the real browser WebRTC stack, real signaling server code and real transfer engines. It does not replace testing against your live Supabase project (including real email delivery), which requires your own credentials (see the manual checklist in [SETUP.md](SETUP.md#8-verify-the-important-behaviors-manually)).
 
 ## 8. Design decisions and trade-offs
 

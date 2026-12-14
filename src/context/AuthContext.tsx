@@ -10,8 +10,20 @@ import {
 import type { Session, User } from "@supabase/supabase-js";
 import { ensureProfile, fetchProfile, signOutEverywhere } from "@/lib/api";
 import type { ProfileRow } from "@/lib/database.types";
-import { rememberOAuthNext } from "@/lib/oauth";
+import { consumeAuthNext, rememberAuthNext } from "@/lib/auth-navigation";
 import { getSupabase } from "@/lib/supabase";
+
+interface SignUpInput {
+  email: string;
+  password: string;
+  displayName?: string;
+  nextPath?: string;
+}
+
+interface SignUpResult {
+  /** True when Supabase requires the user to click a confirmation email. */
+  needsEmailConfirmation: boolean;
+}
 
 interface AuthContextValue {
   session: Session | null;
@@ -20,7 +32,11 @@ interface AuthContextValue {
   loading: boolean;
   profileLoading: boolean;
   profileError: string | null;
-  signInWithDiscord: (nextPath?: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (input: SignUpInput) => Promise<SignUpResult>;
+  requestPasswordReset: (email: string) => Promise<void>;
+  resendConfirmation: (email: string) => Promise<void>;
+  updatePassword: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
   signOutAll: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -33,6 +49,10 @@ function sanitizeNextPath(nextPath?: string): string {
   if (!nextPath) return "";
   if (!nextPath.startsWith("/") || nextPath.startsWith("//")) return "";
   return nextPath;
+}
+
+function callbackUrl(): string {
+  return `${window.location.origin}/auth/callback`;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -107,23 +127,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
-  const signInWithDiscord = useCallback(async (nextPath?: string) => {
+  const signIn = useCallback(async (email: string, password: string) => {
     const supabase = getSupabase();
-    const next = sanitizeNextPath(nextPath);
-    // Keep the callback URL free of query params (except the ones Supabase
-    // appends) so it matches an exact "/auth/callback" allow-list entry.
-    rememberOAuthNext(next);
-    const redirectTo = `${window.location.origin}/auth/callback`;
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) throw error;
+  }, []);
 
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "discord",
+  const signUp = useCallback(async (input: SignUpInput): Promise<SignUpResult> => {
+    const supabase = getSupabase();
+    const displayName = input.displayName?.trim() ?? "";
+    const email = input.email.trim();
+    const emailLocal = email.split("@")[0]?.trim() ?? "";
+    const username =
+      emailLocal.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) ||
+      "droply-user";
+    const next = sanitizeNextPath(input.nextPath);
+    rememberAuthNext(next);
+
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password: input.password,
       options: {
-        redirectTo,
-        scopes: "identify email",
+        data: {
+          username,
+          ...(displayName ? { full_name: displayName, display_name: displayName } : {}),
+        },
+        emailRedirectTo: callbackUrl(),
       },
     });
+    if (error) throw error;
 
-    if (error) throw new Error(error.message);
+    if (data.session) consumeAuthNext();
+    return { needsEmailConfirmation: !data.session };
+  }, []);
+
+  const requestPasswordReset = useCallback(async (email: string) => {
+    const supabase = getSupabase();
+    rememberAuthNext("/reset-password");
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: callbackUrl(),
+    });
+    if (error) throw error;
+  }, []);
+
+  const resendConfirmation = useCallback(async (email: string) => {
+    const supabase = getSupabase();
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: email.trim(),
+      options: { emailRedirectTo: callbackUrl() },
+    });
+    if (error) throw error;
+  }, []);
+
+  const updatePassword = useCallback(async (password: string) => {
+    const supabase = getSupabase();
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
   }, []);
 
   const signOut = useCallback(async () => {
@@ -156,7 +219,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       profileLoading,
       profileError,
-      signInWithDiscord,
+      signIn,
+      signUp,
+      requestPasswordReset,
+      resendConfirmation,
+      updatePassword,
       signOut,
       signOutAll,
       refreshProfile,
@@ -169,7 +236,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       profileLoading,
       profileError,
-      signInWithDiscord,
+      signIn,
+      signUp,
+      requestPasswordReset,
+      resendConfirmation,
+      updatePassword,
       signOut,
       signOutAll,
       refreshProfile,

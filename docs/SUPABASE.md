@@ -2,8 +2,8 @@
 
 DROPly uses Supabase for **Auth** and **Postgres metadata only**. File contents are never uploaded, stored, or proxied by Supabase. There is no Storage bucket, no Edge Function requirement, and no Realtime subscription requirement.
 
-- Auth: Discord OAuth via Supabase (PKCE). See [DISCORD_OAUTH.md](DISCORD_OAUTH.md).
-- Database: one migration, [supabase/migrations/20261214000000_init.sql](../supabase/migrations/20261214000000_init.sql).
+- Auth: email + password via Supabase Auth (PKCE for confirmation/recovery links). See [AUTH.md](AUTH.md).
+- Database: schema, RLS and RPCs in [supabase/migrations/20261214000000_init.sql](../supabase/migrations/20261214000000_init.sql), with the email-auth profile update in [20261215000000_email_auth.sql](../supabase/migrations/20261215000000_email_auth.sql).
 - Access keys: the frontend and signaling server use the **anon/publishable** key. DROPly never needs `service_role`.
 
 ---
@@ -16,7 +16,7 @@ DROPly uses Supabase for **Auth** and **Postgres metadata only**. File contents 
    - **Project URL** → `VITE_SUPABASE_URL` and `SUPABASE_URL`
    - **anon / publishable key** → `VITE_SUPABASE_ANON_KEY` and `SUPABASE_ANON_KEY`
 
-Run the migration SQL once in the **SQL Editor** (or `supabase db push` with the Supabase CLI). The script creates the extensions, tables, triggers, RLS policies, and RPCs. It is intended for a fresh database; re-running it on a database that already has these objects will fail on `create table` and is unnecessary.
+Run the migration SQL once in the **SQL Editor** (or `supabase db push` with the Supabase CLI). The script creates the extensions, tables, triggers, RLS policies, and RPCs. If your project already ran the original init migration, also apply `20261215000000_email_auth.sql`, which removes the unused Discord column and updates the signup trigger.
 
 Sanity check after running it:
 
@@ -34,15 +34,14 @@ where n.nspname = 'public' order by 1;
 
 ### `profiles`
 
-One row per `auth.users` user, created automatically by the `handle_new_user` trigger after Discord sign-in.
+One row per `auth.users` user, created automatically by the `handle_new_user` trigger after email sign-up.
 
 | Column | Notes |
 | --- | --- |
 | `id` | PK, FK to `auth.users(id)` on delete cascade |
-| `discord_id` | Unique when present (from Discord metadata) |
-| `username` | 1–64 chars, fallback from Discord username/email |
+| `username` | 1–64 chars, derived from the email local part (or display name) |
 | `display_name` | Optional, 1–80 chars |
-| `avatar_url` | Optional, ≤2048 chars (Discord CDN URL) |
+| `avatar_url` | Optional, ≤2048 chars (set from metadata when available) |
 | `show_display_name` | When false, public pages show "Private sender" and hide the avatar |
 | `preferences` | JSON object (reserved for UI preferences) |
 | timestamps | `created_at`, `updated_at` (trigger-maintained) |
@@ -136,7 +135,7 @@ Internal helpers (`assert_password_rate`, `log_password_failure`, `validate_shar
 
 - **Free-tier pause:** Supabase pauses inactive free projects after a period of inactivity. If the app fails to load auth/database data after a long idle period, open the Supabase dashboard and restore the project.
 - **Backups:** free-tier projects have limited backup retention. For production use, schedule your own logical backups (`pg_dump`) if download history matters.
-- **Migrations:** keep `supabase/migrations/20261214000000_init.sql` as the source of truth. If you change the schema, add a new timestamped migration rather than editing an applied one.
+- **Migrations:** keep the timestamped files under `supabase/migrations/` as the source of truth. If you change the schema, add a new timestamped migration rather than editing one that has already been applied.
 - **Resetting locally:** for a throwaway project, dropping and recreating the six public tables (or recreating the project) and re-running the migration is safe; no file contents are lost because none are stored.
 - **Data retention:** download records and password attempt rows can grow over time. Optional cleanup (run periodically if desired):
 
@@ -148,7 +147,7 @@ Internal helpers (`assert_password_rate`, `log_password_failure`, `validate_shar
   -- delete from public.downloads where created_at < now() - interval '180 days';
   ```
 
-- **Auth provider secrets:** the Discord client secret belongs only in the Supabase dashboard (Authentication → Providers → Discord). It is never needed in `.env`, `server/.env`, or the browser.
+- **Auth:** email/password is handled entirely by Supabase Auth. Keep email confirmation/SMTP and redirect URLs configured as described in [AUTH.md](AUTH.md). No OAuth client secret is involved.
 
 ## 6. Verifying RLS quickly
 

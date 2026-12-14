@@ -12,10 +12,10 @@ Everything can run on free tiers. There are no paid APIs, paid storage, AI servi
 
 ## 0. Before deploying
 
-Complete [SETUP.md](SETUP.md) locally, including the database migration and Discord provider configuration. You should have:
+Complete [SETUP.md](SETUP.md) locally, including the database migration and email auth configuration. You should have:
 
 - Supabase project URL + anon key.
-- Discord app with `https://<project-ref>.supabase.co/auth/v1/callback` as its OAuth2 redirect.
+- Supabase email auth configured and `<production-origin>/auth/callback` allow-listed.
 - A local build that passes `npm run check`.
 
 Deploy in this order: **Supabase → signaling server → frontend**. The frontend build needs the final signaling URL.
@@ -102,7 +102,7 @@ Steps:
 4. Deploy.
 5. In **Supabase → Authentication → URL Configuration**, add `https://<netlify-site>/auth/callback` to **Redirect URLs** and set the Site URL to the production site (keep localhost entries for development).
 6. In the Render service, add the production origin to `ALLOWED_ORIGINS` and redeploy/restart if it wasn't already set.
-7. Open the deployed site, sign in with Discord, and create/download a test share.
+7. Open the deployed site, sign up / sign in with email and password, and create/download a test share.
 
 > Vite environment variables are baked in at **build time**. Changing them in Netlify requires a new deploy.
 
@@ -118,7 +118,7 @@ The CSP in `netlify.toml` allows `connect-src` to `https://*.supabase.co`, `wss:
 connect-src 'self' https://<project-ref>.supabase.co wss://<service>.onrender.com;
 ```
 
-Also update `img-src` if you stop loading Discord avatars or change the Supabase project domain.
+Also update `img-src` if you change the Supabase project domain.
 
 ---
 
@@ -159,7 +159,7 @@ Rebuild/redeploy the frontend after changing TURN settings. If peers still fail,
 - [ ] `/health` on the signaling service returns `ok: true` and protocol `2`.
 - [ ] Frontend loads; no setup screen; browser console has no CSP violations or WebSocket 403s.
 - [ ] `VITE_SIGNALING_URL` is a public `wss://` URL, not `ws://localhost:8787` (which points at each visitor's machine and is blocked as mixed content on HTTPS).
-- [ ] Discord sign-in works on the production domain and returns to `/auth/callback`.
+- [ ] Email/password sign-up and sign-in work on the production domain; confirmation/recovery links return to `/auth/callback`.
 - [ ] Creating a share shows **Online** within a few seconds.
 - [ ] Public `/d/<slug>` in an incognito window shows **Host online** and downloads with a matching hash.
 - [ ] Closing the host tab flips the public page to **Host offline**; reopening restores online and resumes interrupted downloads.

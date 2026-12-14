@@ -1,6 +1,5 @@
 export interface ProfileRow {
   id: string;
-  discord_id: string | null;
   username: string;
   display_name: string | null;
   avatar_url: string | null;

@@ -89,7 +89,7 @@ export function SetupRequired() {
               <p className="mt-1">
                 Follow <span className="font-mono text-violet-200">README.md</span> and the{" "}
                 <span className="font-mono text-violet-200">docs/</span> folder: run the
-                Supabase migration, enable Discord OAuth, configure the signaling server and
+                Supabase migration, enable Email auth, configure the signaling server and
                 restart the dev servers.
               </p>
             </div>

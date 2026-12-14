@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   Link2,
   Lock,
+  Mail,
   Pause,
   RefreshCw,
   Server,
@@ -31,7 +32,6 @@ import { buttonClasses } from "@/components/ui/Button";
 import { Badge, StatusDot } from "@/components/ui/Badge";
 import { Reveal } from "@/components/ui/Reveal";
 import { LogoMark } from "@/components/ui/Logo";
-import { DiscordIcon } from "@/components/ui/icons";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
 
@@ -99,8 +99,8 @@ export default function Landing() {
 
               <div className="mt-7 flex animate-fade-up flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted [animation-delay:240ms]">
                 <span className="inline-flex items-center gap-1.5">
-                  <DiscordIcon className="h-3.5 w-3.5 text-violet-300" />
-                  Sign in with Discord
+                  <Mail className="h-3.5 w-3.5 text-violet-300" />
+                  Email &amp; password sign-in
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-success" />
@@ -390,17 +390,17 @@ export default function Landing() {
 
               <Reveal delay={140} className="lg:col-span-2">
                 <FeatureCard
-                  icon={DiscordIcon}
-                  title="Discord is your account"
-                  body="Sign in with Discord to see your avatar, username and dashboard. No extra password to forget, no email forms. Recipients never need an account."
+                  icon={Mail}
+                  title="A normal email login"
+                  body="Create an account with your email and a password, then sign in to see your dashboard. No third-party account required. Recipients never need an account."
                 >
                   <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-ink-600 bg-ink-950/80 px-3 py-2.5">
                     <span className="flex h-7 w-7 items-center justify-center rounded-full bg-violet-500/20 text-violet-200">
-                      <DiscordIcon className="h-4 w-4" />
+                      <Mail className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-white">Signed in with Discord</p>
-                      <p className="truncate text-[10px] text-muted">OAuth2 · hosted by Supabase Auth</p>
+                      <p className="truncate text-xs font-medium text-white">Signed in as you@example.com</p>
+                      <p className="truncate text-[10px] text-muted">Email + password · Supabase Auth</p>
                     </div>
                   </div>
                 </FeatureCard>
@@ -530,7 +530,7 @@ export default function Landing() {
                   <PlaneNode
                     icon={ShieldCheck}
                     title="Supabase"
-                    lines={["Discord OAuth + profiles", "Share & file metadata", "RLS + RPC validation"]}
+                    lines={["Email auth + profiles", "Share & file metadata", "RLS + RPC validation"]}
                     tone="neutral"
                     small
                   />
@@ -591,8 +591,8 @@ export default function Landing() {
                   </p>
                   <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                     <Link to={primaryHref} className={buttonClasses({ variant: "primary", size: "lg" })}>
-                      {session ? "Create a new share" : "Continue with Discord"}
-                      {!session && <DiscordIcon className="h-4 w-4" />}
+                      {session ? "Create a new share" : "Create your account"}
+                      {!session && <Mail className="h-4 w-4" />}
                       {session && <ArrowRight className="h-4 w-4" />}
                     </Link>
                     <Link to="/#security" className={buttonClasses({ variant: "secondary", size: "lg" })}>
@@ -904,7 +904,7 @@ function FeatureCard({
   body,
   children,
 }: {
-  icon: typeof Link2 | typeof DiscordIcon;
+  icon: typeof Link2;
   title: string;
   body: string;
   children?: ReactNode;
@@ -990,8 +990,8 @@ const faqs = [
     a: "The recipient keeps the bytes already written and automatically retries. Every new attempt sends the exact byte offset it already has, and the host streams the rest from that offset. If the host went offline, the page waits and resumes as soon as the host reconnects — no need to restart the download.",
   },
   {
-    q: "Do recipients need a DROPly or Discord account?",
-    a: "No. Only senders sign in with Discord. Anyone with the link — and the password if you set one — can download while your host browser is online.",
+    q: "Do recipients need a DROPly account?",
+    a: "No. Only senders create an account with an email and password. Anyone with the link — and the password if you set one — can download while your host browser is online.",
   },
   {
     q: "Which browsers work best?",

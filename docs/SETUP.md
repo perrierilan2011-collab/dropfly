@@ -1,9 +1,9 @@
 # DROPly Setup Guide
 
-This guide takes you from a fresh checkout to a working local DROPly instance using free Supabase and Discord accounts.
+This guide takes you from a fresh checkout to a working local DROPly instance using a free Supabase project.
 
 **Estimated time:** 15–20 minutes.
-**Cost:** $0 (Supabase free tier, Discord developer app, local Node).
+**Cost:** $0 (Supabase free tier, local Node).
 
 ---
 
@@ -12,7 +12,7 @@ This guide takes you from a fresh checkout to a working local DROPly instance us
 - **Node.js 20+** and npm (tested with Node 24 / npm 11).
 - A **Chromium-based browser** (Chrome or Edge recommended) for the best experience with streaming to disk and persistent file handles. Firefox and Safari can receive files but buffer them in memory.
 - A free **[Supabase](https://supabase.com)** account.
-- A free **[Discord](https://discord.com/developers/applications)** account for the OAuth app.
+- No third-party auth provider is needed — DROPly uses Supabase email + password accounts.
 
 ## 2. Install dependencies
 
@@ -28,24 +28,25 @@ npm install
 2. Open **SQL Editor → New query**, paste the entire contents of
    [`supabase/migrations/20261214000000_init.sql`](../supabase/migrations/20261214000000_init.sql) and click **Run**.
    - Run it once on a fresh project. It creates the `profiles`, `shares`, `share_secrets`, `share_files`, `downloads` and `share_password_attempts` tables, triggers, RLS policies, and all RPCs, and enables the `pgcrypto` and `citext` extensions in the `extensions` schema.
+   - **Already ran the init migration before the email-auth update?** Also run [`supabase/migrations/20261215000000_email_auth.sql`](../supabase/migrations/20261215000000_email_auth.sql). It removes the unused Discord column and updates the signup trigger. Running it on a fresh project is harmless.
    - Alternatively, with the Supabase CLI linked to your project: `supabase db push`.
 3. Confirm under **Table Editor** that the six tables exist and under **Database → Functions** that functions such as `create_share`, `get_share_public`, `get_share_status`, `verify_share_password`, `update_share`, `set_share_password`, `add_share_files`, `delete_share_file`, `record_download`, `is_slug_available` and `touch_share_seen` are listed.
 4. You do **not** need to create any Storage bucket. DROPly never stores files in Supabase.
 
 Details about the schema and security: [SUPABASE.md](SUPABASE.md).
 
-## 4. Configure Discord OAuth
+## 4. Configure email authentication
 
-Follow [DISCORD_OAUTH.md](DISCORD_OAUTH.md). In short:
+Follow [AUTH.md](AUTH.md). In short:
 
-1. Create a Discord application and OAuth2 client.
-2. Add the Supabase callback `https://<project-ref>.supabase.co/auth/v1/callback` to Discord's **OAuth2 → Redirects**.
-3. In Supabase **Authentication → Providers → Discord**, enable Discord and paste the Client ID and Client Secret.
+1. In Supabase **Authentication → Providers → Email**, keep Email enabled and allow new users.
+2. For the fastest local start, turn **Confirm email** off. New accounts are signed in immediately and no SMTP is needed.
+3. For production, you can keep confirmation on and configure custom SMTP under **Project Settings → Auth → SMTP Settings**.
 4. In Supabase **Authentication → URL Configuration**, set the Site URL and add redirect URLs:
    - Local: `http://localhost:5173/auth/callback`
    - Production: `https://<your-domain>/auth/callback`
 
-The Discord client secret lives **only** in the Supabase dashboard. Never put it in `.env` or `server/.env`.
+No OAuth client, client secret or Discord application is involved.
 
 ## 5. Configure environment files
 
@@ -100,7 +101,7 @@ Open `http://localhost:5173`. You should see the landing page. If env values are
 
 ## 7. First end-to-end check
 
-1. Click **Sign in** and continue with Discord. After consent you land on `/app` (dashboard).
+1. Click **Sign in**, then **Create account**, and register with an email and password. If email confirmation is enabled, click the link in your inbox; otherwise you land on `/app` immediately.
 2. Click **New share**. Add one or more files (or a folder), optionally set a custom slug, password and expiry, then create the share.
 3. The share appears in the dashboard. Once local files are verified and the signaling server confirms registration, its status becomes **Online**.
 4. Open the share link (`/d/<slug>`) in a second browser profile or an incognito window (or another device on the same network/deployed URL). It should show **Host online** and the file list.
@@ -111,7 +112,9 @@ Open `http://localhost:5173`. You should see the landing page. If env values are
 
 Automated tests cover the transfer engine against a mock backend (see below). Because live auth and Postgres need your credentials, run this short checklist against your real Supabase project:
 
-- [ ] **Discord sign-in** completes and redirects to `/app`; a row appears in `profiles` with your Discord username.
+- [ ] **Email sign-up** completes (immediately or after clicking the confirmation link) and redirects to `/app`; a row appears in `profiles` with your display name.
+- [ ] **Sign out / sign in** with the same email and password works.
+- [ ] **Password recovery**: request a reset link, open it, choose a new password, and sign in with it.
 - [ ] **Create share** with a file; dashboard shows **Online**; `shares`/`share_files` rows exist and `share_secrets` exists only when a password was set.
 - [ ] **Recipient page** in another browser shows **Host online** and downloads the file with matching hash.
 - [ ] **Download count** increments after a completed download (Dashboard/Shares).
@@ -140,8 +143,9 @@ npm run test:integration   # real headless-Chrome WebRTC tests against mock back
 | "DROPly needs configuration" screen | Missing/placeholder `VITE_*` env values | Fill `.env`, restart `npm run dev` (Vite reads env at startup) |
 | Signaling server exits with "Invalid environment configuration" | Missing `SUPABASE_URL` / `SUPABASE_ANON_KEY` / bad URL | Fill `server/.env`; the anon key must be ≥20 chars |
 | WebSocket 403 in browser console | Page origin not allowed | Add the exact origin (no trailing slash) to `ALLOWED_ORIGINS` and restart the server |
-| Clicking **Continue with Discord** does nothing or shows a blank page | Missing real `.env` values, Discord provider disabled/misconfigured, wrong Discord callback, or an insecure non-localhost origin | Confirm `.env` exists and contains your real Supabase URL/anon key, restart `npm run dev`, use `http://localhost:5173` (not a LAN IP) or HTTPS, then recheck [DISCORD_OAUTH.md](DISCORD_OAUTH.md) |
-| Discord redirects back with `error_description` or "redirect_uri_mismatch" | Discord/Supabase redirect URLs not configured | Follow [DISCORD_OAUTH.md](DISCORD_OAUTH.md) exactly; check `http://localhost:5173/auth/callback` is allow-listed in Supabase |
+| Clicking **Create account** does nothing or shows an error | Missing real `.env` values, Email sign-ups disabled, or an insecure non-localhost origin | Confirm `.env` exists and contains your real Supabase URL/anon key, restart `npm run dev`, use `http://localhost:5173` (not a LAN IP) or HTTPS, then recheck [AUTH.md](AUTH.md) |
+| Sign-up works but no confirmation email arrives | Supabase built-in email is rate-limited or SMTP is not configured | Disable **Confirm email** for local development, or configure custom SMTP; check spam |
+| Recovery/confirmation link fails | `/auth/callback` missing from Supabase redirect URLs, or the link expired | Add `<origin>/auth/callback` in Authentication → URL Configuration and request a new link |
 | Host dashboard says "Host offline" / "Access needed" | Browser denied file handle permission after reload, files moved/deleted, or signaling disconnected | Click re-grant/relink on the share page; check `/app/settings` connection status; confirm `VITE_SIGNALING_URL` is reachable |
 | Recipient always sees "Host offline" even though dashboard looks open | Host token rejected (expired session), paused/expired share, or server cannot reach Supabase | Check host requests in `/app/settings` and signaling logs; sign out and in again; ensure `SUPABASE_URL` is reachable from the server |
 | Download fails with "Host offline" after starting | Host tab closed/slept or network changed | Keep the host tab open; when it reconnects the recipient resumes automatically |

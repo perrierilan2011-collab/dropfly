@@ -4,7 +4,7 @@ import { ShareShell } from "@/components/layout/ShareShell";
 import { buttonClasses } from "@/components/ui/Button";
 
 const DEFAULT_MESSAGE =
-  "Discord sign-in did not complete. The request may have expired, been cancelled, or the OAuth callback is not configured.";
+  "Sign-in did not complete. The request may have expired, been cancelled, or the link has already been used.";
 
 export default function AuthError() {
   const [params] = useSearchParams();
@@ -59,14 +59,11 @@ export default function AuthError() {
                 <p className="text-[11px] font-medium text-white">Still stuck?</p>
                 <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-muted">
                   <li>
-                    • Confirm your Supabase redirect URL includes{" "}
+                    • Confirm your Supabase Site URL and redirect URL include{" "}
                     <span className="font-mono text-violet-200">/auth/callback</span>.
                   </li>
-                  <li>
-                    • Confirm Discord is enabled in Supabase Auth → Providers with the Supabase
-                    callback URL from the docs.
-                  </li>
-                  <li>• Details are in docs/DISCORD_OAUTH.md at the project root.</li>
+                  <li>• Check that Email sign-ups are enabled in Supabase Auth → Providers.</li>
+                  <li>• Details are in docs/AUTH.md at the project root.</li>
                 </ul>
               </div>
             </div>

@@ -950,11 +950,11 @@ function makeAuthedScript() {
     aud: "authenticated",
     role: "authenticated",
     email: "tester@example.com",
-    app_metadata: { provider: "discord", providers: ["discord"] },
+    app_metadata: { provider: "email", providers: ["email"] },
     user_metadata: {
-      user_name: "integration-tester",
+      username: "integration-tester",
       full_name: "Integration Tester",
-      provider_id: "999999999999999999",
+      display_name: "Integration Tester",
     },
     created_at: "2026-01-01T00:00:00.000Z",
   };
@@ -1035,64 +1035,231 @@ async function testAuthenticatedPages() {
   await sleep(300);
 }
 
-async function testLoginOAuthRedirect() {
-  log("TEST 7 — Discord sign-in button redirects to the Supabase OAuth endpoint");
+async function testEmailSignIn() {
+  log("TEST 7 — email/password sign-in through the real login form");
+  await mockControl({
+    batchMode: false,
+    shareActive: true,
+    requirePassword: false,
+    authValid: true,
+    requireEmailConfirmation: true,
+  });
+
   const page = await createPageWithScript(
-    `${APP_ORIGIN}/login`,
+    `${APP_ORIGIN}/login?next=/app/settings`,
     `(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} })();`,
   );
+
+  const fillAndSubmit = (values) =>
+    page.evaluate(`(() => {
+      const setValue = (selector, value) => {
+        const input = document.querySelector(selector);
+        if (!input) throw new Error("missing input " + selector);
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value",
+        ).set;
+        setter.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      ${values}
+      const form = document.querySelector("form");
+      if (!form) throw new Error("missing form");
+      form.requestSubmit();
+      return true;
+    })()`);
+
   await waitFor(
     async () =>
       page.evaluate(`(() => {
-        const button = Array.from(document.querySelectorAll("button")).find((item) =>
-          (item.textContent || "").includes("Continue with Discord"),
-        );
-        return Boolean(button) && !button.disabled;
+        const text = document.body.innerText || "";
+        return text.includes("Sign in to DROPly") && Boolean(document.querySelector("#email"));
       })()`),
     20_000,
-    "Discord login button",
+    "email sign-in form",
+  );
+
+  // Wrong password surfaces a friendly error and does not navigate away.
+  await fillAndSubmit(`
+    setValue("#email", "tester@example.com");
+    setValue("#password", "definitely-wrong");
+  `);
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => (document.body.innerText || "").includes("Email or password is incorrect."))()`),
+    20_000,
+    "wrong-password error",
+  );
+  log("  OK — wrong password shows a clear error");
+
+  await fillAndSubmit(`
+    setValue("#email", "tester@example.com");
+    setValue("#password", "droply-test-password");
+  `);
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        if (location.pathname !== "/app/settings") return false;
+        return (document.body.innerText || "").includes("Hosting, storage & security");
+      })()`),
+    30_000,
+    "redirect to /app/settings after sign-in",
+  );
+  assert(page.exceptions.length === 0, `login exceptions: ${page.exceptions.join(" | ")}`);
+  log("  OK — valid credentials created a session and followed the next path");
+
+  await page.close();
+  await sleep(300);
+}
+
+async function testEmailSignUp() {
+  log("TEST 8 — account creation asks for email confirmation");
+  const page = await createPageWithScript(
+    `${APP_ORIGIN}/login?next=/app`,
+    `(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} })();`,
+  );
+
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => (document.body.innerText || "").includes("Sign in to DROPly"))()`),
+    20_000,
+    "login page",
   );
 
   await page.evaluate(`(() => {
-    const button = Array.from(document.querySelectorAll("button")).find((item) =>
-      (item.textContent || "").includes("Continue with Discord"),
+    const tab = Array.from(document.querySelectorAll("button")).find(
+      (item) => (item.textContent || "").trim() === "Create account",
     );
-    button.click();
+    if (!tab) throw new Error("create account tab missing");
+    tab.click();
     return true;
   })()`);
 
   await waitFor(
     async () =>
       page.evaluate(`(() => {
-        if (!location.href.includes("/auth/v1/authorize")) return false;
-        return (document.body.innerText || "").includes("Mock Discord authorization");
+        const text = document.body.innerText || "";
+        return text.includes("Create your account") && Boolean(document.querySelector("#display-name"));
       })()`),
     20_000,
-    "OAuth redirect to the Supabase authorize endpoint",
+    "signup form",
   );
 
-  const result = await page.evaluate(`(() => {
-    const url = new URL(location.href);
-    return {
-      provider: url.searchParams.get("provider"),
-      redirectTo: url.searchParams.get("redirect_to"),
-      hasCodeChallenge: Boolean(url.searchParams.get("code_challenge")),
+  await mockControl({ requireEmailConfirmation: true, resetSignups: true });
+  await page.evaluate(`(() => {
+    const setValue = (selector, value) => {
+      const input = document.querySelector(selector);
+      if (!input) throw new Error("missing input " + selector);
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     };
+    setValue("#display-name", "New Sender");
+    setValue("#email", "new-sender@example.com");
+    setValue("#password", "a-strong-password");
+    setValue("#confirm-password", "a-strong-password");
+    document.querySelector("form").requestSubmit();
+    return true;
   })()`);
-  assert(result.provider === "discord", `provider ${result.provider}`);
-  assert(
-    result.redirectTo === `${APP_ORIGIN}/auth/callback`,
-    `redirect_to ${result.redirectTo}`,
+
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        const text = document.body.innerText || "";
+        return text.includes("Check your inbox") && text.includes("new-sender@example.com");
+      })()`),
+    20_000,
+    "email confirmation notice",
   );
-  assert(result.hasCodeChallenge, "PKCE code challenge missing from OAuth URL");
-  log("  OK — button redirected to Supabase with provider=discord and PKCE challenge");
+
+  const state = await (await fetch(`${MOCK_ORIGIN}/__control`)).json();
+  const signup = state.signups.find((item) => item.email === "new-sender@example.com");
+  assert(Boolean(signup), "signup request did not reach the auth endpoint");
+  assert(
+    signup.metadata.display_name === "New Sender",
+    `signup metadata ${JSON.stringify(signup.metadata)}`,
+  );
+  assert(
+    signup.metadata.username === "new-sender",
+    `signup username ${signup.metadata.username}`,
+  );
+  assert(
+    page.exceptions.length === 0,
+    `signup exceptions: ${page.exceptions.join(" | ")}`,
+  );
+  log("  OK — signup stored the display name and showed the confirmation state");
+
+  // With confirmation disabled (the recommended local setup), signup must log
+  // the user straight in instead of showing the inbox screen.
+  await page.evaluate(`(() => {
+    const back = Array.from(document.querySelectorAll("button")).find(
+      (item) => (item.textContent || "").includes("Back to sign in"),
+    );
+    if (!back) throw new Error("back button missing");
+    back.click();
+    return true;
+  })()`);
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => Boolean(Array.from(document.querySelectorAll("button")).find(
+        (item) => (item.textContent || "").trim() === "Create account",
+      )))()`),
+    10_000,
+    "return to sign-in form",
+  );
+  await page.evaluate(`(() => {
+    const tab = Array.from(document.querySelectorAll("button")).find(
+      (item) => (item.textContent || "").trim() === "Create account",
+    );
+    if (!tab) throw new Error("create account tab missing");
+    tab.click();
+    return true;
+  })()`);
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => Boolean(document.querySelector("#display-name")))()`),
+    10_000,
+    "signup form after returning",
+  );
+  await mockControl({ requireEmailConfirmation: false });
+  await page.evaluate(`(() => {
+    const setValue = (selector, value) => {
+      const input = document.querySelector(selector);
+      if (!input) throw new Error("missing input " + selector);
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      ).set;
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    setValue("#display-name", "Instant Sender");
+    setValue("#email", "instant@example.com");
+    setValue("#password", "a-strong-password");
+    setValue("#confirm-password", "a-strong-password");
+    document.querySelector("form").requestSubmit();
+    return true;
+  })()`);
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        if (location.pathname !== "/app") return false;
+        return (document.body.innerText || "").includes("OVERVIEW");
+      })()`),
+    30_000,
+    "immediate session after signup without email confirmation",
+  );
+  log("  OK — signup without confirmation signs the user in immediately");
 
   await page.close();
   await sleep(300);
 }
 
-async function testOAuthFallbackRecovery() {
-  log("TEST 8 — OAuth result landing on the Site URL root is forwarded to the callback");
+async function testAuthFallbackRecovery() {
+  log("TEST 9 — an auth result landing on the Site URL root is forwarded to the callback");
   const page = await createPageWithScript(
     `${APP_ORIGIN}/?code=fake-code`,
     `(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} })();`,
@@ -1102,10 +1269,10 @@ async function testOAuthFallbackRecovery() {
     async () =>
       page.evaluate(`(() => {
         if (location.pathname !== "/auth/callback") return false;
-        return (document.body.innerText || "").includes("Sign-in could not be completed");
+        return (document.body.innerText || "").includes("Link could not be verified");
       })()`),
     20_000,
-    "OAuth fallback redirect to /auth/callback",
+    "auth fallback redirect to /auth/callback",
   );
 
   const result = await page.evaluate(`(() => ({
@@ -1264,8 +1431,9 @@ async function main() {
   await testLargeSelectionBatching();
   await testPublicPageUi();
   await testAuthenticatedPages();
-  await testLoginOAuthRedirect();
-  await testOAuthFallbackRecovery();
+  await testEmailSignIn();
+  await testEmailSignUp();
+  await testAuthFallbackRecovery();
 
   log("ALL TESTS PASSED");
 }

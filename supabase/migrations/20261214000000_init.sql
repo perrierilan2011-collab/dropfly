@@ -29,7 +29,6 @@ $$;
 -- ────────────────────────────────────────────────────────────────────────────
 create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
-  discord_id text unique,
   username text not null check (char_length(username) between 1 and 64),
   display_name text check (
     display_name is null or char_length(display_name) between 1 and 80
@@ -315,7 +314,7 @@ revoke all on function public.assert_password_rate(uuid) from public;
 revoke all on function public.log_password_failure(uuid) from public;
 
 -- ────────────────────────────────────────────────────────────────────────────
--- Auto-create a profile for every Discord signup
+-- Auto-create a profile for every signup
 -- ────────────────────────────────────────────────────────────────────────────
 create or replace function public.handle_new_user()
 returns trigger
@@ -328,16 +327,17 @@ declare
   v_username text;
   v_display text;
   v_avatar text;
-  v_discord text;
 begin
   v_username := coalesce(
+    nullif(btrim(meta ->> 'username'), ''),
     nullif(btrim(meta ->> 'user_name'), ''),
     nullif(btrim(meta ->> 'preferred_username'), ''),
-    nullif(btrim(meta ->> 'full_name'), ''),
     nullif(split_part(coalesce(new.email, ''), '@', 1), ''),
+    nullif(btrim(meta ->> 'full_name'), ''),
     'droply-user'
   );
   v_display := coalesce(
+    nullif(btrim(meta ->> 'display_name'), ''),
     nullif(btrim(meta ->> 'full_name'), ''),
     nullif(btrim(meta ->> 'name'), ''),
     v_username
@@ -346,15 +346,10 @@ begin
     nullif(meta ->> 'avatar_url', ''),
     nullif(meta ->> 'picture', '')
   );
-  v_discord := coalesce(
-    nullif(meta ->> 'provider_id', ''),
-    nullif(meta ->> 'sub', '')
-  );
 
-  insert into public.profiles (id, discord_id, username, display_name, avatar_url)
+  insert into public.profiles (id, username, display_name, avatar_url)
   values (
     new.id,
-    v_discord,
     left(v_username, 64),
     left(v_display, 80),
     left(v_avatar, 2048)

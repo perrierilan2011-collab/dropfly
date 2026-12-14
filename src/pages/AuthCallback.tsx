@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import { LogoMark } from "@/components/ui/Logo";
 import { buttonClasses } from "@/components/ui/Button";
-import { consumeOAuthNext } from "@/lib/oauth";
+import { consumeAuthNext } from "@/lib/auth-navigation";
 import { getSupabase } from "@/lib/supabase";
 
 type Phase = "working" | "error";
@@ -37,18 +37,19 @@ export default function AuthCallback() {
 
     const supabase = getSupabase();
     // `next` is normally recovered from sessionStorage. The query fallback
-    // keeps old/custom callback links working.
-    const next = safeNext(params.get("next") ?? consumeOAuthNext());
+    // keeps custom callback links working.
+    const next = safeNext(params.get("next") ?? consumeAuthNext());
     const code = params.get("code");
     const queryError =
       params.get("error_description") ??
       params.get("error") ??
+      params.get("error_code") ??
       readHashError();
 
     const succeed = (): void => {
       if (settled.current) return;
       settled.current = true;
-      // `replace` removes the one-time OAuth code from browser history.
+      // `replace` removes the one-time code from browser history.
       navigate(next, { replace: true });
     };
 
@@ -70,25 +71,27 @@ export default function AuthCallback() {
         fail(existing.error.message);
         return;
       }
-      if (existing.data.session) {
-        succeed();
-        return;
-      }
 
       if (!code) {
-        fail(
-          "Discord did not return an authorization code. The sign-in link may have expired, or the Supabase redirect URL is not allow-listed.",
-        );
+        if (existing.data.session) {
+          succeed();
+        } else {
+          fail(
+            "This link did not return an authorization code. It may have expired or already been used.",
+          );
+        }
         return;
       }
 
+      // Always exchange a fresh code, even if this browser already has a
+      // session: recovery links must apply to the account that owns the link.
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) {
         fail(error.message);
         return;
       }
       if (!data.session) {
-        fail("Supabase did not return a session for this sign-in attempt.");
+        fail("Supabase did not return a session for this link.");
         return;
       }
       succeed();
@@ -103,7 +106,7 @@ export default function AuthCallback() {
       {phase === "working" ? (
         <div className="mt-6 flex flex-col items-center gap-3 text-center">
           <h1 className="font-display text-xl font-semibold tracking-tight text-white">
-            Signing you in
+            Verifying your link
           </h1>
           <p className="flex items-center gap-2 text-sm text-muted">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -119,12 +122,12 @@ export default function AuthCallback() {
             <AlertCircle className="h-5 w-5" />
           </div>
           <h1 className="mt-4 font-display text-xl font-semibold tracking-tight text-white">
-            Sign-in could not be completed
+            Link could not be verified
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted">{message}</p>
           <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
             <Link to="/login" className={buttonClasses({ variant: "primary" })}>
-              Try signing in again
+              Back to sign in
             </Link>
             <Link to="/" className={buttonClasses({ variant: "secondary" })}>
               <ArrowLeft className="h-4 w-4" />
@@ -136,9 +139,8 @@ export default function AuthCallback() {
 
       {phase === "error" && (
         <p className="mt-5 max-w-md text-center text-[11px] leading-relaxed text-muted/70">
-          If this keeps happening, confirm that{" "}
-          <span className="font-mono text-violet-200">/auth/callback</span> is listed in your
-          Supabase redirect URLs and that Discord is enabled as an auth provider.
+          Confirmation and recovery links expire quickly and can only be used once. Request a
+          new one from the sign-in page if needed.
         </p>
       )}
     </div>

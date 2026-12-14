@@ -1,0 +1,1108 @@
+-- ============================================================================
+-- DROPly — Supabase database schema
+-- ----------------------------------------------------------------------------
+-- DROPly stores ONLY accounts, share metadata, file metadata, and download
+-- counters. File contents never reach Supabase. All file bytes travel over
+-- WebRTC DataChannels between the host browser and the recipient browser.
+--
+-- Run this migration in the Supabase SQL editor, or with `supabase db push`.
+-- ============================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+create extension if not exists citext with schema extensions;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Updated-at helper
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Profiles
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  discord_id text unique,
+  username text not null check (char_length(username) between 1 and 64),
+  display_name text check (
+    display_name is null or char_length(display_name) between 1 and 80
+  ),
+  avatar_url text check (
+    avatar_url is null or char_length(avatar_url) <= 2048
+  ),
+  show_display_name boolean not null default true,
+  preferences jsonb not null default '{}'::jsonb check (
+    jsonb_typeof(preferences) = 'object'
+  ),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create trigger profiles_set_updated_at
+before update on public.profiles
+for each row execute function public.set_updated_at();
+
+alter table public.profiles enable row level security;
+
+create policy "profiles: owner can read"
+  on public.profiles for select
+  to authenticated
+  using (id = auth.uid());
+
+create policy "profiles: owner can insert"
+  on public.profiles for insert
+  to authenticated
+  with check (id = auth.uid());
+
+create policy "profiles: owner can update"
+  on public.profiles for update
+  to authenticated
+  using (id = auth.uid())
+  with check (id = auth.uid());
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Shares (metadata only)
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.shares (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 120),
+  slug citext not null unique check (
+    slug::text ~ '^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$'
+  ),
+  is_active boolean not null default true,
+  has_password boolean not null default false,
+  expires_at timestamptz,
+  download_count bigint not null default 0 check (download_count >= 0),
+  last_online_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index shares_owner_idx on public.shares (owner_id, created_at desc);
+create index shares_expiry_idx on public.shares (expires_at)
+  where expires_at is not null;
+
+create trigger shares_set_updated_at
+before update on public.shares
+for each row execute function public.set_updated_at();
+
+alter table public.shares enable row level security;
+
+create policy "shares: owner can read"
+  on public.shares for select
+  to authenticated
+  using (owner_id = auth.uid());
+
+create policy "shares: owner can insert"
+  on public.shares for insert
+  to authenticated
+  with check (owner_id = auth.uid());
+
+create policy "shares: owner can update"
+  on public.shares for update
+  to authenticated
+  using (owner_id = auth.uid())
+  with check (owner_id = auth.uid());
+
+create policy "shares: owner can delete"
+  on public.shares for delete
+  to authenticated
+  using (owner_id = auth.uid());
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Share secrets (optional password hashes) — never readable by clients
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.share_secrets (
+  share_id uuid primary key references public.shares (id) on delete cascade,
+  password_hash text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.share_secrets enable row level security;
+revoke all on table public.share_secrets from anon, authenticated;
+-- No policies on purpose: only SECURITY DEFINER functions can touch this table.
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Files (metadata only; IDs are generated by the sender's browser)
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.share_files (
+  id uuid primary key,
+  share_id uuid not null references public.shares (id) on delete cascade,
+  name text not null check (
+    char_length(name) between 1 and 255
+    and name !~ '[/\\]'
+    and name !~ '[[:cntrl:]]'
+  ),
+  relative_path text check (
+    relative_path is null
+    or (
+      char_length(relative_path) between 1 and 2048
+      and relative_path !~ '[[:cntrl:]]'
+      and relative_path !~ '(^|/)\.\.(/|$)'
+    )
+  ),
+  size_bytes bigint not null check (
+    size_bytes >= 0 and size_bytes <= 9007199254740991
+  ),
+  mime_type text check (
+    mime_type is null or char_length(mime_type) <= 255
+  ),
+  position integer not null default 0 check (position >= 0),
+  created_at timestamptz not null default now()
+);
+
+create index share_files_share_idx
+  on public.share_files (share_id, position, created_at);
+
+alter table public.share_files enable row level security;
+
+create policy "share_files: owner can read"
+  on public.share_files for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  );
+
+create policy "share_files: owner can insert"
+  on public.share_files for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  );
+
+create policy "share_files: owner can update"
+  on public.share_files for update
+  to authenticated
+  using (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  );
+
+create policy "share_files: owner can delete"
+  on public.share_files for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  );
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Download records (metadata only)
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.downloads (
+  id uuid primary key default gen_random_uuid(),
+  share_id uuid not null references public.shares (id) on delete cascade,
+  file_id uuid references public.share_files (id) on delete set null,
+  file_name text not null check (char_length(file_name) between 1 and 255),
+  size_bytes bigint not null check (size_bytes >= 0),
+  transfer_key uuid not null,
+  completed boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (share_id, file_id, transfer_key)
+);
+
+create index downloads_share_idx
+  on public.downloads (share_id, created_at desc);
+
+alter table public.downloads enable row level security;
+
+create policy "downloads: owner can read"
+  on public.downloads for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.shares s
+      where s.id = share_id and s.owner_id = auth.uid()
+    )
+  );
+-- Inserts happen only through public.record_download().
+
+create or replace function public.bump_share_download_count()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if new.completed then
+    update public.shares
+      set download_count = download_count + 1
+      where id = new.share_id;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger downloads_bump_count
+after insert on public.downloads
+for each row execute function public.bump_share_download_count();
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Password attempt throttling (protects the public password RPCs)
+-- ────────────────────────────────────────────────────────────────────────────
+create table public.share_password_attempts (
+  id bigint generated always as identity primary key,
+  share_id uuid not null references public.shares (id) on delete cascade,
+  attempted_at timestamptz not null default now()
+);
+
+create index share_password_attempts_idx
+  on public.share_password_attempts (share_id, attempted_at desc);
+
+alter table public.share_password_attempts enable row level security;
+revoke all on table public.share_password_attempts from anon, authenticated;
+
+create or replace function public.assert_password_rate(p_share_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_attempts integer;
+begin
+  select count(*) into v_attempts
+  from public.share_password_attempts
+  where share_id = p_share_id
+    and attempted_at > now() - interval '10 minutes';
+
+  if v_attempts >= 30 then
+    raise exception 'Too many password attempts. Please try again in a few minutes.'
+      using errcode = 'P0001';
+  end if;
+end;
+$$;
+
+create or replace function public.log_password_failure(p_share_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  insert into public.share_password_attempts (share_id) values (p_share_id);
+  delete from public.share_password_attempts
+  where share_id = p_share_id
+    and attempted_at < now() - interval '1 day';
+end;
+$$;
+
+revoke all on function public.assert_password_rate(uuid) from public;
+revoke all on function public.log_password_failure(uuid) from public;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Auto-create a profile for every Discord signup
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  meta jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_username text;
+  v_display text;
+  v_avatar text;
+  v_discord text;
+begin
+  v_username := coalesce(
+    nullif(btrim(meta ->> 'user_name'), ''),
+    nullif(btrim(meta ->> 'preferred_username'), ''),
+    nullif(btrim(meta ->> 'full_name'), ''),
+    nullif(split_part(coalesce(new.email, ''), '@', 1), ''),
+    'droply-user'
+  );
+  v_display := coalesce(
+    nullif(btrim(meta ->> 'full_name'), ''),
+    nullif(btrim(meta ->> 'name'), ''),
+    v_username
+  );
+  v_avatar := coalesce(
+    nullif(meta ->> 'avatar_url', ''),
+    nullif(meta ->> 'picture', '')
+  );
+  v_discord := coalesce(
+    nullif(meta ->> 'provider_id', ''),
+    nullif(meta ->> 'sub', '')
+  );
+
+  insert into public.profiles (id, discord_id, username, display_name, avatar_url)
+  values (
+    new.id,
+    v_discord,
+    left(v_username, 64),
+    left(v_display, 80),
+    left(v_avatar, 2048)
+  )
+  on conflict (id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function public.handle_new_user();
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Slug availability
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.is_slug_available(
+  p_slug text,
+  p_exclude_share_id uuid default null
+)
+returns boolean
+language plpgsql
+security definer
+stable
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_slug text := lower(btrim(coalesce(p_slug, '')));
+begin
+  if v_slug !~ '^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$' then
+    return false;
+  end if;
+
+  return not exists (
+    select 1 from public.shares s
+    where s.slug = v_slug
+      and (p_exclude_share_id is null or s.id <> p_exclude_share_id)
+  );
+end;
+$$;
+
+revoke all on function public.is_slug_available(text, uuid) from public;
+grant execute on function public.is_slug_available(text, uuid)
+  to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- File JSON validation helper (used by create_share / add_share_files)
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.validate_share_files(p_files jsonb)
+returns void
+language plpgsql
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_file jsonb;
+  v_name text;
+  v_rel text;
+  v_size numeric;
+  v_count integer := 0;
+begin
+  if p_files is null or jsonb_typeof(p_files) <> 'array' then
+    raise exception 'Files must be an array.' using errcode = '22023';
+  end if;
+
+  for v_file in select * from jsonb_array_elements(p_files)
+  loop
+    v_count := v_count + 1;
+    if v_count > 10000 then
+      raise exception 'A share cannot contain more than 10,000 files.'
+        using errcode = '22023';
+    end if;
+
+    if jsonb_typeof(v_file) <> 'object' then
+      raise exception 'Invalid file entry.' using errcode = '22023';
+    end if;
+
+    -- Cast validates UUID syntax and raises a clean error if malformed.
+    perform (v_file ->> 'id')::uuid;
+
+    v_name := coalesce(v_file ->> 'name', '');
+    if char_length(v_name) < 1
+       or char_length(v_name) > 255
+       or v_name ~ '[/\\]'
+       or v_name ~ '[[:cntrl:]]' then
+      raise exception 'Invalid file name.' using errcode = '22023';
+    end if;
+
+    v_rel := nullif(v_file ->> 'relative_path', '');
+    if v_rel is not null and (
+      char_length(v_rel) > 2048
+      or v_rel ~ '[[:cntrl:]]'
+      or v_rel ~ '(^|/)\.\.(/|$)'
+    ) then
+      raise exception 'Invalid file path.' using errcode = '22023';
+    end if;
+
+    v_size := coalesce((v_file ->> 'size_bytes')::numeric, -1);
+    if v_size < 0 or v_size > 9007199254740991 then
+      raise exception 'Invalid file size.' using errcode = '22023';
+    end if;
+
+    if char_length(coalesce(v_file ->> 'mime_type', '')) > 255 then
+      raise exception 'Invalid MIME type.' using errcode = '22023';
+    end if;
+  end loop;
+
+  if v_count = 0 then
+    raise exception 'A share needs at least one file.' using errcode = '22023';
+  end if;
+
+  if (
+    select count(distinct (f ->> 'id'))
+    from jsonb_array_elements(p_files) f
+  ) <> v_count then
+    raise exception 'Duplicate file identifiers.' using errcode = '22023';
+  end if;
+end;
+$$;
+
+revoke all on function public.validate_share_files(jsonb) from public;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- create_share — atomic share + file metadata + optional password
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.create_share(
+  p_name text,
+  p_slug text,
+  p_expires_at timestamptz,
+  p_password text,
+  p_files jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_name text := btrim(coalesce(p_name, ''));
+  v_slug text := lower(btrim(coalesce(p_slug, '')));
+  v_share_id uuid;
+  v_file jsonb;
+  v_position integer := 0;
+  v_constraint text;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  if char_length(v_name) < 1 or char_length(v_name) > 120 then
+    raise exception 'Share name must be between 1 and 120 characters.'
+      using errcode = '22023';
+  end if;
+
+  if v_slug !~ '^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$' then
+    raise exception 'Invalid link slug.' using errcode = '22023';
+  end if;
+
+  if p_expires_at is not null and p_expires_at <= now() then
+    raise exception 'Expiration date must be in the future.' using errcode = '22023';
+  end if;
+
+  if p_password is not null and char_length(p_password) > 0 then
+    if char_length(p_password) < 4 or char_length(p_password) > 128 then
+      raise exception 'Password must be between 4 and 128 characters.'
+        using errcode = '22023';
+    end if;
+  end if;
+
+  perform public.validate_share_files(p_files);
+
+  insert into public.shares (
+    owner_id, name, slug, expires_at, last_online_at, has_password
+  )
+  values (
+    v_uid,
+    v_name,
+    v_slug,
+    p_expires_at,
+    now(),
+    (p_password is not null and char_length(p_password) > 0)
+  )
+  returning id into v_share_id;
+
+  if p_password is not null and char_length(p_password) > 0 then
+    insert into public.share_secrets (share_id, password_hash)
+    values (
+      v_share_id,
+      extensions.crypt(p_password, extensions.gen_salt('bf', 10))
+    );
+  else
+    insert into public.share_secrets (share_id, password_hash)
+    values (v_share_id, null);
+  end if;
+
+  for v_file in select * from jsonb_array_elements(p_files)
+  loop
+    insert into public.share_files (
+      id, share_id, name, relative_path, size_bytes, mime_type, position
+    )
+    values (
+      (v_file ->> 'id')::uuid,
+      v_share_id,
+      v_file ->> 'name',
+      nullif(v_file ->> 'relative_path', ''),
+      (v_file ->> 'size_bytes')::bigint,
+      coalesce(nullif(v_file ->> 'mime_type', ''), 'application/octet-stream'),
+      v_position
+    );
+    v_position := v_position + 1;
+  end loop;
+
+  return jsonb_build_object(
+    'id', v_share_id,
+    'name', v_name,
+    'slug', v_slug,
+    'expires_at', p_expires_at,
+    'created_at', now()
+  );
+exception
+  when unique_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = 'shares_slug_key' then
+      raise exception 'That link is already taken. Choose another slug.'
+        using errcode = '23505';
+    end if;
+    raise exception 'One or more file identifiers are already in use.'
+      using errcode = '23505';
+end;
+$$;
+
+revoke all on function public.create_share(text, text, timestamptz, text, jsonb) from public;
+grant execute on function public.create_share(text, text, timestamptz, text, jsonb)
+  to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- update_share — rename, re-slug, re-expire, pause/resume
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.update_share(
+  p_share_id uuid,
+  p_name text,
+  p_slug text,
+  p_expires_at timestamptz,
+  p_is_active boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_name text := btrim(coalesce(p_name, ''));
+  v_slug text := lower(btrim(coalesce(p_slug, '')));
+  v_share public.shares;
+  v_constraint text;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  select * into v_share
+  from public.shares
+  where id = p_share_id and owner_id = v_uid;
+
+  if not found then
+    raise exception 'Share not found.' using errcode = 'P0002';
+  end if;
+
+  if char_length(v_name) < 1 or char_length(v_name) > 120 then
+    raise exception 'Share name must be between 1 and 120 characters.'
+      using errcode = '22023';
+  end if;
+
+  if v_slug !~ '^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$' then
+    raise exception 'Invalid link slug.' using errcode = '22023';
+  end if;
+
+  if p_expires_at is not null and p_expires_at <= now() then
+    raise exception 'Expiration date must be in the future.' using errcode = '22023';
+  end if;
+
+  update public.shares
+  set name = v_name,
+      slug = v_slug,
+      expires_at = p_expires_at,
+      is_active = coalesce(p_is_active, is_active)
+  where id = p_share_id;
+
+  return jsonb_build_object(
+    'id', p_share_id,
+    'name', v_name,
+    'slug', v_slug,
+    'expires_at', p_expires_at,
+    'is_active', coalesce(p_is_active, v_share.is_active)
+  );
+exception
+  when unique_violation then
+    get stacked diagnostics v_constraint = constraint_name;
+    if v_constraint = 'shares_slug_key' then
+      raise exception 'That link is already taken. Choose another slug.'
+        using errcode = '23505';
+    end if;
+    raise exception 'That link is already taken. Choose another slug.'
+      using errcode = '23505';
+end;
+$$;
+
+revoke all on function public.update_share(uuid, text, text, timestamptz, boolean) from public;
+grant execute on function public.update_share(uuid, text, text, timestamptz, boolean)
+  to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Password management
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.set_share_password(
+  p_share_id uuid,
+  p_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  if not exists (
+    select 1 from public.shares
+    where id = p_share_id and owner_id = v_uid
+  ) then
+    raise exception 'Share not found.' using errcode = 'P0002';
+  end if;
+
+  if p_password is not null and char_length(p_password) > 0 then
+    if char_length(p_password) < 4 or char_length(p_password) > 128 then
+      raise exception 'Password must be between 4 and 128 characters.'
+        using errcode = '22023';
+    end if;
+
+    insert into public.share_secrets (share_id, password_hash)
+    values (
+      p_share_id,
+      extensions.crypt(p_password, extensions.gen_salt('bf', 10))
+    )
+    on conflict (share_id) do update
+      set password_hash = excluded.password_hash;
+
+    update public.shares
+      set has_password = true
+      where id = p_share_id;
+  else
+    update public.share_secrets
+      set password_hash = null
+      where share_id = p_share_id;
+
+    update public.shares
+      set has_password = false
+      where id = p_share_id;
+  end if;
+
+  delete from public.share_password_attempts where share_id = p_share_id;
+  return true;
+end;
+$$;
+
+revoke all on function public.set_share_password(uuid, text) from public;
+grant execute on function public.set_share_password(uuid, text) to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Add / remove files on an existing share
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.add_share_files(
+  p_share_id uuid,
+  p_files jsonb
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_file jsonb;
+  v_position integer;
+  v_added integer := 0;
+  v_existing integer := 0;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  if not exists (
+    select 1 from public.shares
+    where id = p_share_id and owner_id = v_uid
+  ) then
+    raise exception 'Share not found.' using errcode = 'P0002';
+  end if;
+
+  perform public.validate_share_files(p_files);
+
+  select count(*) into v_existing
+  from public.share_files
+  where share_id = p_share_id;
+
+  if v_existing + jsonb_array_length(p_files) > 10000 then
+    raise exception 'A share cannot contain more than 10,000 files.'
+      using errcode = '22023';
+  end if;
+
+  select coalesce(max(position), -1) + 1 into v_position
+  from public.share_files where share_id = p_share_id;
+
+  for v_file in select * from jsonb_array_elements(p_files)
+  loop
+    insert into public.share_files (
+      id, share_id, name, relative_path, size_bytes, mime_type, position
+    )
+    values (
+      (v_file ->> 'id')::uuid,
+      p_share_id,
+      v_file ->> 'name',
+      nullif(v_file ->> 'relative_path', ''),
+      (v_file ->> 'size_bytes')::bigint,
+      coalesce(nullif(v_file ->> 'mime_type', ''), 'application/octet-stream'),
+      v_position
+    );
+    v_position := v_position + 1;
+    v_added := v_added + 1;
+  end loop;
+
+  return v_added;
+end;
+$$;
+
+revoke all on function public.add_share_files(uuid, jsonb) from public;
+grant execute on function public.add_share_files(uuid, jsonb) to authenticated;
+
+create or replace function public.delete_share_file(p_file_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  delete from public.share_files sf
+  using public.shares s
+  where sf.id = p_file_id
+    and sf.share_id = s.id
+    and s.owner_id = v_uid;
+
+  return found;
+end;
+$$;
+
+revoke all on function public.delete_share_file(uuid) from public;
+grant execute on function public.delete_share_file(uuid) to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Public share lookup (password-aware, used by the download page)
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.get_share_public(
+  p_slug text,
+  p_password text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_share public.shares;
+  v_hash text;
+  v_owner record;
+  v_files jsonb := '[]'::jsonb;
+  v_file_count integer := 0;
+  v_total bigint := 0;
+  v_locked boolean := false;
+  v_password_ok boolean := true;
+  v_owner_name text;
+begin
+  select * into v_share
+  from public.shares
+  where slug = lower(btrim(coalesce(p_slug, '')))
+  limit 1;
+
+  if not found then
+    return null;
+  end if;
+
+  select password_hash into v_hash
+  from public.share_secrets
+  where share_id = v_share.id;
+
+  if v_hash is not null then
+    v_password_ok := false;
+    if p_password is not null and char_length(p_password) > 0 then
+      perform public.assert_password_rate(v_share.id);
+      if extensions.crypt(p_password, v_hash) = v_hash then
+        v_password_ok := true;
+        delete from public.share_password_attempts
+          where share_id = v_share.id;
+      else
+        perform public.log_password_failure(v_share.id);
+      end if;
+    end if;
+    v_locked := not v_password_ok;
+  end if;
+
+  select p.display_name, p.username, p.avatar_url, p.show_display_name
+  into v_owner
+  from public.profiles p
+  where p.id = v_share.owner_id;
+
+  v_owner_name := case
+    when v_owner.show_display_name is false then 'Private sender'
+    else coalesce(nullif(v_owner.display_name, ''), v_owner.username, 'DROPly user')
+  end;
+
+  select count(*), coalesce(sum(size_bytes), 0)
+  into v_file_count, v_total
+  from public.share_files
+  where share_id = v_share.id;
+
+  if not v_locked then
+    select coalesce(jsonb_agg(
+      jsonb_build_object(
+        'id', f.id,
+        'name', f.name,
+        'relative_path', f.relative_path,
+        'size_bytes', f.size_bytes,
+        'mime_type', f.mime_type,
+        'position', f.position
+      ) order by f.position, f.created_at
+    ), '[]'::jsonb)
+    into v_files
+    from public.share_files f
+    where f.share_id = v_share.id;
+  end if;
+
+  return jsonb_build_object(
+    'id', v_share.id,
+    'name', v_share.name,
+    'slug', v_share.slug,
+    'created_at', v_share.created_at,
+    'expires_at', v_share.expires_at,
+    'is_active', v_share.is_active,
+    'expired', (v_share.expires_at is not null and v_share.expires_at <= now()),
+    'download_count', v_share.download_count,
+    'file_count', v_file_count,
+    'total_size', v_total,
+    'requires_password', (v_hash is not null),
+    'locked', v_locked,
+    'owner', jsonb_build_object(
+      'display_name', v_owner_name,
+      'avatar_url', case
+        when v_owner.show_display_name then v_owner.avatar_url
+        else null
+      end
+    ),
+    'files', v_files
+  );
+end;
+$$;
+
+revoke all on function public.get_share_public(text, text) from public;
+grant execute on function public.get_share_public(text, text)
+  to anon, authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Share status for the signaling server (existence, availability, file IDs)
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.get_share_status(p_share_id uuid)
+returns jsonb
+language plpgsql
+security definer
+stable
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_share public.shares;
+  v_hash text;
+  v_file_ids jsonb;
+begin
+  select * into v_share
+  from public.shares
+  where id = p_share_id;
+
+  if not found then
+    return jsonb_build_object('exists', false);
+  end if;
+
+  select password_hash into v_hash
+  from public.share_secrets
+  where share_id = p_share_id;
+
+  select coalesce(jsonb_agg(f.id), '[]'::jsonb)
+  into v_file_ids
+  from public.share_files f
+  where f.share_id = p_share_id;
+
+  return jsonb_build_object(
+    'exists', true,
+    'is_active', v_share.is_active,
+    'expired', (v_share.expires_at is not null and v_share.expires_at <= now()),
+    'requires_password', (v_hash is not null),
+    'file_ids', v_file_ids,
+    'file_count', jsonb_array_length(v_file_ids)
+  );
+end;
+$$;
+
+revoke all on function public.get_share_status(uuid) from public;
+grant execute on function public.get_share_status(uuid) to anon, authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Server-side password verification for transfer requests
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.verify_share_password(
+  p_share_id uuid,
+  p_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_hash text;
+begin
+  select password_hash into v_hash
+  from public.share_secrets
+  where share_id = p_share_id;
+
+  if v_hash is null then
+    return true;
+  end if;
+
+  if p_password is null or char_length(p_password) = 0 then
+    return false;
+  end if;
+
+  perform public.assert_password_rate(p_share_id);
+
+  if extensions.crypt(p_password, v_hash) = v_hash then
+    delete from public.share_password_attempts where share_id = p_share_id;
+    return true;
+  end if;
+
+  perform public.log_password_failure(p_share_id);
+  return false;
+end;
+$$;
+
+revoke all on function public.verify_share_password(uuid, text) from public;
+grant execute on function public.verify_share_password(uuid, text)
+  to anon, authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Download accounting (called by the recipient after a file completes)
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.record_download(
+  p_share_id uuid,
+  p_file_id uuid,
+  p_transfer_key uuid,
+  p_bytes bigint
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_file public.share_files;
+begin
+  select * into v_file
+  from public.share_files
+  where id = p_file_id and share_id = p_share_id;
+
+  if not found then
+    raise exception 'File not found for this share.' using errcode = 'P0002';
+  end if;
+
+  if p_bytes is null or p_bytes < 0 or p_bytes > v_file.size_bytes then
+    raise exception 'Invalid transfer size.' using errcode = '22023';
+  end if;
+
+  insert into public.downloads (
+    share_id, file_id, file_name, size_bytes, transfer_key, completed
+  )
+  values (
+    p_share_id, p_file_id, v_file.name, p_bytes, p_transfer_key, true
+  )
+  on conflict (share_id, file_id, transfer_key) do nothing;
+
+  return found;
+end;
+$$;
+
+revoke all on function public.record_download(uuid, uuid, uuid, bigint) from public;
+grant execute on function public.record_download(uuid, uuid, uuid, bigint)
+  to anon, authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Host presence timestamp (best-effort, for "last seen"; the signaling server
+-- remains the authoritative source for ONLINE/OFFLINE)
+-- ────────────────────────────────────────────────────────────────────────────
+create or replace function public.touch_share_seen(p_share_ids uuid[])
+returns void
+language plpgsql
+security invoker
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required.' using errcode = '28000';
+  end if;
+
+  update public.shares
+  set last_online_at = now()
+  where owner_id = auth.uid()
+    and id = any(p_share_ids);
+end;
+$$;
+
+revoke all on function public.touch_share_seen(uuid[]) from public;
+grant execute on function public.touch_share_seen(uuid[]) to authenticated;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Realtime publication is not required: presence and signaling use the DROPly
+-- WebSocket server, and dashboard data is fetched on demand.
+-- ────────────────────────────────────────────────────────────────────────────
+
+comment on table public.shares is
+  'Share metadata. File bytes are never stored in Supabase.';
+comment on table public.share_files is
+  'File names/sizes only. Content stays on the sender''s device.';
+comment on function public.get_share_public(text, text) is
+  'Password-aware public share metadata for the download page.';

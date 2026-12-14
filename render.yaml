@@ -1,0 +1,31 @@
+# Render blueprint for the DROPly signaling server.
+#
+# The signaling server relays presence, transfer requests and SDP/ICE only.
+# File bytes travel directly between browsers over WebRTC and never touch
+# this service. See docs/DEPLOYMENT.md for setup notes and free-tier caveats.
+services:
+  - type: web
+    name: droply-signaling
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm run start:server
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAX_TRANSFERS_PER_HOST
+        value: "8"
+      - key: PASSWORD_ATTEMPTS_PER_10_MIN
+        value: "10"
+      - key: PRESENCE_CACHE_MS
+        value: "10000"

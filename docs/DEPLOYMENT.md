@@ -158,6 +158,7 @@ Rebuild/redeploy the frontend after changing TURN settings. If peers still fail,
 
 - [ ] `/health` on the signaling service returns `ok: true` and protocol `2`.
 - [ ] Frontend loads; no setup screen; browser console has no CSP violations or WebSocket 403s.
+- [ ] `VITE_SIGNALING_URL` is a public `wss://` URL, not `ws://localhost:8787` (which points at each visitor's machine and is blocked as mixed content on HTTPS).
 - [ ] Discord sign-in works on the production domain and returns to `/auth/callback`.
 - [ ] Creating a share shows **Online** within a few seconds.
 - [ ] Public `/d/<slug>` in an incognito window shows **Host online** and downloads with a matching hash.

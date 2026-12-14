@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import { LogoMark } from "@/components/ui/Logo";
 import { buttonClasses } from "@/components/ui/Button";
+import { consumeOAuthNext } from "@/lib/oauth";
 import { getSupabase } from "@/lib/supabase";
 
 type Phase = "working" | "error";
@@ -35,7 +36,9 @@ export default function AuthCallback() {
     started.current = true;
 
     const supabase = getSupabase();
-    const next = safeNext(params.get("next"));
+    // `next` is normally recovered from sessionStorage. The query fallback
+    // keeps old/custom callback links working.
+    const next = safeNext(params.get("next") ?? consumeOAuthNext());
     const code = params.get("code");
     const queryError =
       params.get("error_description") ??

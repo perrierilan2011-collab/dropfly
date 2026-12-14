@@ -10,6 +10,7 @@ import {
 import type { Session, User } from "@supabase/supabase-js";
 import { ensureProfile, fetchProfile, signOutEverywhere } from "@/lib/api";
 import type { ProfileRow } from "@/lib/database.types";
+import { rememberOAuthNext } from "@/lib/oauth";
 import { getSupabase } from "@/lib/supabase";
 
 interface AuthContextValue {
@@ -109,9 +110,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithDiscord = useCallback(async (nextPath?: string) => {
     const supabase = getSupabase();
     const next = sanitizeNextPath(nextPath);
-    const redirectTo = `${window.location.origin}/auth/callback${
-      next ? `?next=${encodeURIComponent(next)}` : ""
-    }`;
+    // Keep the callback URL free of query params (except the ones Supabase
+    // appends) so it matches an exact "/auth/callback" allow-list entry.
+    rememberOAuthNext(next);
+    const redirectTo = `${window.location.origin}/auth/callback`;
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "discord",

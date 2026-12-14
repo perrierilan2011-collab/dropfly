@@ -170,6 +170,8 @@ Covered scenarios (all run against real WebRTC DataChannels in Chrome):
 4. **500-file batching** — a 520-file share transfers across two sequential WebRTC sessions with all hashes verified.
 5. **Real public page** — `/d/integration-test` renders, reports "Host online", clicks the real Download button and writes all 4 files through a fake File System Access directory, verified by SHA-256.
 6. **Authenticated pages** — with a seeded Supabase session, the real app renders `/app`, `/app/shares`, `/app/shares/:id`, `/app/settings`, `/app/profile` and `/app/shares/new` alongside the live `HostEngine` with no page exceptions or console errors.
+7. **Discord sign-in start** — clicking the real login button redirects to the Supabase OAuth endpoint with `provider=discord`, an exact `/auth/callback` redirect URL, and a PKCE code challenge.
+8. **OAuth fallback** — a `?code=` result landing on the Site URL root is forwarded to `/auth/callback` with the code preserved.
 
 **What is not covered by automated tests:** live Discord OAuth, a real Supabase Postgres instance (the SQL migration and RPC/RLS behavior are exercised only by the mock), deployed signaling on Render, and NAT traversal through real TURN. Those require your own credentials/hosting and are listed in the manual verification checklist in [docs/SETUP.md](docs/SETUP.md).
 

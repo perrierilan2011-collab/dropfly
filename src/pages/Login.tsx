@@ -130,9 +130,23 @@ export default function Login() {
                   className="mb-4 rounded-xl border border-danger/25 bg-danger/[0.06] p-3 text-xs leading-relaxed text-danger"
                   role="alert"
                 >
-                  {oauthError
-                    ? `Discord sign-in failed: ${oauthError}`
-                    : error}
+                  <p>
+                    {oauthError
+                      ? `Discord sign-in failed: ${oauthError}`
+                      : error}
+                  </p>
+                  <p className="mt-2 border-t border-danger/15 pt-2 text-[11px] leading-relaxed text-danger/80">
+                    Check that Discord is enabled in Supabase Authentication → Providers,
+                    the Discord OAuth2 redirect is{" "}
+                    <span className="font-mono">
+                      https://&lt;project-ref&gt;.supabase.co/auth/v1/callback
+                    </span>
+                    , and{" "}
+                    <span className="font-mono">
+                      {window.location.origin}/auth/callback
+                    </span>{" "}
+                    is allow-listed in Supabase URL Configuration.
+                  </p>
                 </div>
               )}
 

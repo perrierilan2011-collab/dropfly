@@ -5,6 +5,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ErrorBoundary } from "@/components/layout/ErrorBoundary";
@@ -50,6 +51,31 @@ function ScrollToTop() {
   return null;
 }
 
+/**
+ * Supabase can fall back to the Site URL root when the requested redirect is
+ * rejected or dropped. If an OAuth `code`/`error` lands on `/` or `/login`,
+ * forward it to the callback route so sign-in still completes instead of
+ * silently returning to the landing page.
+ */
+function OAuthFallbackRedirect() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (location.pathname === "/auth/callback") return;
+    if (location.pathname !== "/" && location.pathname !== "/login") return;
+    const params = new URLSearchParams(location.search);
+    const isOAuthResult =
+      params.has("code") ||
+      params.has("error") ||
+      params.has("error_description");
+    if (!isOAuthResult) return;
+    navigate(`/auth/callback${location.search}${location.hash}`, { replace: true });
+  }, [location.pathname, location.search, location.hash, navigate]);
+
+  return null;
+}
+
 export function App() {
   return (
     <ErrorBoundary>
@@ -61,6 +87,7 @@ export function App() {
             <ToastProvider>
               <AuthProvider>
                 <ScrollToTop />
+                <OAuthFallbackRedirect />
                 <Routes>
                   <Route path="/" element={<Landing />} />
                   <Route

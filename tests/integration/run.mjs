@@ -1029,6 +1029,93 @@ async function testAuthenticatedPages() {
   );
   log("  OK — authenticated pages rendered without exceptions or console errors");
 
+  // Do not leak the seeded session into later login-flow tests.
+  await page.evaluate("localStorage.clear(); sessionStorage.clear();");
+  await page.close();
+  await sleep(300);
+}
+
+async function testLoginOAuthRedirect() {
+  log("TEST 7 — Discord sign-in button redirects to the Supabase OAuth endpoint");
+  const page = await createPageWithScript(
+    `${APP_ORIGIN}/login`,
+    `(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} })();`,
+  );
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        const button = Array.from(document.querySelectorAll("button")).find((item) =>
+          (item.textContent || "").includes("Continue with Discord"),
+        );
+        return Boolean(button) && !button.disabled;
+      })()`),
+    20_000,
+    "Discord login button",
+  );
+
+  await page.evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll("button")).find((item) =>
+      (item.textContent || "").includes("Continue with Discord"),
+    );
+    button.click();
+    return true;
+  })()`);
+
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        if (!location.href.includes("/auth/v1/authorize")) return false;
+        return (document.body.innerText || "").includes("Mock Discord authorization");
+      })()`),
+    20_000,
+    "OAuth redirect to the Supabase authorize endpoint",
+  );
+
+  const result = await page.evaluate(`(() => {
+    const url = new URL(location.href);
+    return {
+      provider: url.searchParams.get("provider"),
+      redirectTo: url.searchParams.get("redirect_to"),
+      hasCodeChallenge: Boolean(url.searchParams.get("code_challenge")),
+    };
+  })()`);
+  assert(result.provider === "discord", `provider ${result.provider}`);
+  assert(
+    result.redirectTo === `${APP_ORIGIN}/auth/callback`,
+    `redirect_to ${result.redirectTo}`,
+  );
+  assert(result.hasCodeChallenge, "PKCE code challenge missing from OAuth URL");
+  log("  OK — button redirected to Supabase with provider=discord and PKCE challenge");
+
+  await page.close();
+  await sleep(300);
+}
+
+async function testOAuthFallbackRecovery() {
+  log("TEST 8 — OAuth result landing on the Site URL root is forwarded to the callback");
+  const page = await createPageWithScript(
+    `${APP_ORIGIN}/?code=fake-code`,
+    `(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} })();`,
+  );
+
+  await waitFor(
+    async () =>
+      page.evaluate(`(() => {
+        if (location.pathname !== "/auth/callback") return false;
+        return (document.body.innerText || "").includes("Sign-in could not be completed");
+      })()`),
+    20_000,
+    "OAuth fallback redirect to /auth/callback",
+  );
+
+  const result = await page.evaluate(`(() => ({
+    pathname: location.pathname,
+    search: location.search,
+  }))()`);
+  assert(result.pathname === "/auth/callback", `pathname ${result.pathname}`);
+  assert(result.search.includes("code=fake-code"), `search ${result.search}`);
+  log("  OK — code preserved and forwarded to the callback error screen");
+
   await page.close();
   await sleep(300);
 }
@@ -1177,6 +1264,8 @@ async function main() {
   await testLargeSelectionBatching();
   await testPublicPageUi();
   await testAuthenticatedPages();
+  await testLoginOAuthRedirect();
+  await testOAuthFallbackRecovery();
 
   log("ALL TESTS PASSED");
 }

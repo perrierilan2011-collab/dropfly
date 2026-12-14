@@ -54,13 +54,15 @@ Go to **Authentication → URL Configuration**:
 
   Add your Netlify preview/branch URLs too if you use them. Wildcards are supported by Supabase (e.g. `https://*.netlify.app/auth/callback`), but prefer explicit URLs for production.
 
-The app constructs `redirectTo` as:
+The app constructs `redirectTo` as exactly:
 
 ```
-<current origin>/auth/callback?next=<encoded path>
+<current origin>/auth/callback
 ```
 
-If `redirectTo` is not allow-listed, Supabase silently falls back to the Site URL, which usually lands the user on the landing page without a session — or the callback page reports that Discord did not return an authorization code.
+The post-login destination (for example `/app/shares/new`) is stored in `sessionStorage` for the duration of the OAuth round trip instead of being appended as a query parameter. This keeps the callback URL matching the exact allow-list entry and avoids failures caused by query-string matching.
+
+If `redirectTo` is not allow-listed, Supabase falls back to the Site URL. DROPly handles that case too: if a `?code=` or `?error=` result lands on `/` or `/login`, it forwards it to `/auth/callback` instead of leaving the user silently signed out.
 
 ## 4. How the callback works in DROPly
 
@@ -85,7 +87,8 @@ If `redirectTo` is not allow-listed, Supabase silently falls back to the Site UR
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | Discord shows "Invalid OAuth2 redirect_uri" | Supabase callback URL missing/mistyped in Discord **OAuth2 → Redirects** | Add `https://<project-ref>.supabase.co/auth/v1/callback` exactly and save |
-| Callback page: "Discord did not return an authorization code" | `redirectTo` not allow-listed in Supabase, or provider disabled | Add `<origin>/auth/callback` to Supabase Redirect URLs; confirm Discord provider is enabled |
+| Clicking **Continue with Discord** does nothing, or the page goes blank | Usually configuration: `.env` still has placeholders, Discord provider is disabled, the Discord OAuth2 redirect is wrong, or the app is opened over an insecure LAN IP | Check the browser console/network tab. Confirm real Supabase URL + anon key in `.env`, re-run `npm run dev`, use `http://localhost:5173` or HTTPS, and recheck steps 1–3 above |
+| Callback page: "Discord did not return an authorization code" | `redirectTo` not allow-listed in Supabase, or provider disabled | Add `<origin>/auth/callback` to Supabase Redirect URLs; confirm Discord provider is enabled. DROPly now also forwards a code that lands on `/` or `/login` |
 | Callback page: "invalid flow state" / "code verifier" error | The PKCE verifier was lost (different browser/profile, cleared storage, or two tabs racing) | Start sign-in again from `/login` in the same browser window; don't reuse an old callback URL |
 | Callback page: `exchangeCodeForSession` error about redirect URL | Site URL / Redirect URL mismatch between Discord, Supabase and the browser origin | Ensure you opened `http://localhost:5173` (not `127.0.0.1`) if that is what is allow-listed, or allow-list both origins |
 | `/auth/error` after Discord returns `access_denied` | User cancelled the consent screen | Click "Try signing in again" |

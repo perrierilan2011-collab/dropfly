@@ -210,6 +210,17 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (url.pathname === "/auth/v1/authorize") {
+    const provider = url.searchParams.get("provider") ?? "";
+    const redirectTo = url.searchParams.get("redirect_to") ?? "";
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(
+      `<!doctype html><html><body><h1>Mock Discord authorization</h1>` +
+        `<p id="provider">${provider}</p><p id="redirect">${redirectTo}</p></body></html>`,
+    );
+    return;
+  }
+
   if (url.pathname === "/auth/v1/user") {
     const auth = req.headers.authorization ?? "";
     const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
